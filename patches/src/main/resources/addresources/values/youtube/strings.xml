@@ -2385,6 +2385,6 @@ Tap here to open OpenRouter.ai"</string>
     <string name="morphe_local_learning_erase_title">Erase learned data</string>
     <string name="morphe_local_learning_erase_summary_on">The learned data is deleted when the app restarts</string>
     <string name="morphe_local_learning_erase_summary_off">Learned data is kept</string>
-    <string name="morphe_local_learning_about">Learning uses the title and channel of videos you watch, and how much of each you watched. The data stays in a private file of this app and is never sent anywhere.</string>
-    <string name="morphe_local_learning_about_limits">Only content you repeatedly skipped is hidden. Shorts, search results and other feed items are never hidden. Videos you finish do not hide anything. The video you are watching is learned when the next video starts or this one ends.</string>
+    <string name="morphe_local_learning_about_summary">Learning uses the title and channel of videos you watch, and how much of each you watched. The data stays in a private file of this app and is never sent anywhere.</string>
+    <string name="morphe_local_learning_about_limits_summary">Only content you repeatedly skipped is hidden. Shorts, search results and other feed items are never hidden. Videos you finish do not hide anything. The video you are watching is learned when the next video starts or this one ends.</string>
 </resources>
