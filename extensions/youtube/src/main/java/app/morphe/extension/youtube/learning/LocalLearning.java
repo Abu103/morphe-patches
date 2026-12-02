@@ -7,6 +7,11 @@
 
 package app.morphe.extension.youtube.learning;
 
+import app.morphe.extension.shared.Logger;
+import app.morphe.extension.shared.Utils;
+import app.morphe.extension.youtube.patches.VideoInformation;
+import app.morphe.extension.youtube.settings.Settings;
+import app.morphe.extension.youtube.shared.VideoState;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -14,12 +19,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Calendar;
 import java.util.concurrent.atomic.AtomicBoolean;
-
-import app.morphe.extension.shared.Logger;
-import app.morphe.extension.shared.Utils;
-import app.morphe.extension.youtube.patches.VideoInformation;
-import app.morphe.extension.youtube.settings.Settings;
-import app.morphe.extension.youtube.shared.VideoState;
 
 /**
  * Local learning runtime. Watches how long videos are played, teaches {@link LearningEngine},
@@ -48,6 +47,7 @@ public final class LocalLearning {
     private static boolean loaded;
 
     private static final class Session {
+
         final String videoId;
         /** Title of the previous video. A title equal to this is not yet the title of this video. */
         final String staleTitle;
@@ -69,7 +69,9 @@ public final class LocalLearning {
 
     static {
         if (ENABLED) {
-            VideoState.getOnChange().addObserver(LocalLearning::videoStateChanged);
+            VideoState.getOnChange().addObserver(
+                LocalLearning::videoStateChanged
+            );
         }
     }
 
@@ -91,8 +93,9 @@ public final class LocalLearning {
                 final String stale = s != null ? s.title : "";
                 finishSession();
                 // Shorts and live streams have no usable watch fraction.
-                final boolean ignored = VideoInformation.lastVideoIdIsShort()
-                        || VideoInformation.isLiveStream();
+                final boolean ignored =
+                    VideoInformation.lastVideoIdIsShort() ||
+                    VideoInformation.isLiveStream();
                 s = new Session(videoId, stale, ignored);
                 session = s;
             }
@@ -102,7 +105,11 @@ public final class LocalLearning {
 
             if (s.title.isEmpty()) {
                 final String title = VideoInformation.getVideoTitle();
-                if (title != null && !title.isEmpty() && !title.equals(s.staleTitle)) {
+                if (
+                    title != null &&
+                    !title.isEmpty() &&
+                    !title.equals(s.staleTitle)
+                ) {
                     s.title = title;
                     s.channel = VideoInformation.getChannelName();
                 }
@@ -143,17 +150,33 @@ public final class LocalLearning {
             return;
         }
 
-        final double signal = LearningEngine.signalForWatch(s.watchedMs, s.lengthMs);
+        final double signal = LearningEngine.signalForWatch(
+            s.watchedMs,
+            s.lengthMs
+        );
         if (signal == 0) {
             return;
         }
 
         synchronized (LOCK) {
             ensureLoaded();
-            engine.learn(s.title, LearningEngine.cleanKey(s.channel), signal,
-                    currentTimeBucket(), System.currentTimeMillis());
+            engine.learn(
+                s.title,
+                LearningEngine.cleanKey(s.channel),
+                signal,
+                currentTimeBucket(),
+                System.currentTimeMillis()
+            );
         }
-        Logger.printDebug(() -> "Learned signal " + signal + " from: " + s.title);
+        Logger.printDebug(
+            () ->
+                "Learned signal " +
+                signal +
+                " channel=[" +
+                s.channel +
+                "] from: " +
+                s.title
+        );
         scheduleSave();
     }
 
@@ -170,17 +193,46 @@ public final class LocalLearning {
     static boolean shouldHide(String title, String contextText) {
         synchronized (LOCK) {
             ensureLoaded();
-            final double score = engine.score(title, contextText, currentTimeBucket(), System.currentTimeMillis());
-            return engine.shouldHide(score, Settings.LOCAL_LEARNING_STRICTNESS.get(),
-                    Settings.LOCAL_LEARNING_MIN_VIDEOS.get());
+            final double score = engine.score(
+                title,
+                contextText,
+                currentTimeBucket(),
+                System.currentTimeMillis()
+            );
+            final int events = engine.getEventCount();
+            final boolean hide = engine.shouldHide(
+                score,
+                Settings.LOCAL_LEARNING_STRICTNESS.get(),
+                Settings.LOCAL_LEARNING_MIN_VIDEOS.get()
+            );
+            Logger.printDebug(
+                () ->
+                    "score=" +
+                    score +
+                    " hide=" +
+                    hide +
+                    " events=" +
+                    events +
+                    " min=" +
+                    Settings.LOCAL_LEARNING_MIN_VIDEOS.get() +
+                    " strict=" +
+                    Settings.LOCAL_LEARNING_STRICTNESS.get() +
+                    " title=" +
+                    title +
+                    " ctx=" +
+                    contextText
+            );
+            return hide;
         }
     }
 
     private static int currentTimeBucket() {
         final Calendar calendar = Calendar.getInstance();
         final int day = calendar.get(Calendar.DAY_OF_WEEK);
-        return LearningEngine.timeBucket(calendar.get(Calendar.HOUR_OF_DAY),
-                day == Calendar.SATURDAY || day == Calendar.SUNDAY);
+        return LearningEngine.timeBucket(
+            calendar.get(Calendar.HOUR_OF_DAY),
+            day == Calendar.SATURDAY || day == Calendar.SUNDAY
+        );
     }
 
     // region Persistence
@@ -212,9 +264,14 @@ public final class LocalLearning {
             return;
         }
         try {
-            final String data = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+            final String data = new String(
+                Files.readAllBytes(file.toPath()),
+                StandardCharsets.UTF_8
+            );
             if (!engine.deserialize(data)) {
-                Logger.printException(() -> "Learning data is not valid and was reset");
+                Logger.printException(
+                    () -> "Learning data is not valid and was reset"
+                );
             }
         } catch (IOException ex) {
             Logger.printException(() -> "Could not read learning data", ex);
@@ -225,25 +282,37 @@ public final class LocalLearning {
         if (!saveQueued.compareAndSet(false, true)) {
             return;
         }
-        Utils.runOnMainThreadDelayed(() -> Utils.runOnBackgroundThread(() -> {
-            saveQueued.set(false);
-            final String data;
-            synchronized (LOCK) {
-                data = engine.serialize();
-            }
-            final File file = getFile();
-            final File temp = new File(file.getParentFile(), FILE_NAME + ".tmp");
-            try (FileOutputStream out = new FileOutputStream(temp)) {
-                out.write(data.getBytes(StandardCharsets.UTF_8));
-                out.getFD().sync();
-            } catch (IOException ex) {
-                Logger.printException(() -> "Could not write learning data", ex);
-                return;
-            }
-            if (!temp.renameTo(file)) {
-                Logger.printException(() -> "Could not replace learning data");
-            }
-        }), SAVE_DELAY_MILLISECONDS);
+        Utils.runOnMainThreadDelayed(
+            () ->
+                Utils.runOnBackgroundThread(() -> {
+                    saveQueued.set(false);
+                    final String data;
+                    synchronized (LOCK) {
+                        data = engine.serialize();
+                    }
+                    final File file = getFile();
+                    final File temp = new File(
+                        file.getParentFile(),
+                        FILE_NAME + ".tmp"
+                    );
+                    try (FileOutputStream out = new FileOutputStream(temp)) {
+                        out.write(data.getBytes(StandardCharsets.UTF_8));
+                        out.getFD().sync();
+                    } catch (IOException ex) {
+                        Logger.printException(
+                            () -> "Could not write learning data",
+                            ex
+                        );
+                        return;
+                    }
+                    if (!temp.renameTo(file)) {
+                        Logger.printException(
+                            () -> "Could not replace learning data"
+                        );
+                    }
+                }),
+            SAVE_DELAY_MILLISECONDS
+        );
     }
 
     // endregion
