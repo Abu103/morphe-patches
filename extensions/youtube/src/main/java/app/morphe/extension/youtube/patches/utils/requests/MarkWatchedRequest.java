@@ -119,7 +119,8 @@ public final class MarkWatchedRequest {
             if (lengthParameter != null) {
                 length = Double.parseDouble(lengthParameter);
             }
-        } catch (NumberFormatException ignored) {
+        } catch (NumberFormatException ex) {
+            Logger.printException(() -> "Invalid video length parameter, using default", ex);
         }
         String position = String.valueOf(Math.max(0, length - 1));
 

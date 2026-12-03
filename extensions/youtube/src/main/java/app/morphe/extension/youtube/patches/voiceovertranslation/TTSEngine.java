@@ -576,7 +576,11 @@ final class TTSEngine {
     private void closeSocket() {
         Utils.verifyOffMainThread();
         if (persistentSocket != null) {
-            try { persistentSocket.close(); } catch (Exception ignored) {}
+            try {
+                persistentSocket.close();
+            } catch (Exception ex) {
+                Logger.printException(() -> "Could not close TTS socket", ex);
+            }
             persistentSocket = null;
             persistentIn     = null;
             persistentOut    = null;

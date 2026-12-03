@@ -2065,7 +2065,8 @@ public final class RestoreOriginalTitlesPatch {
                             && uri.getQueryParameter("index") == null) {
                         return false;
                     }
-                } catch (Exception ignored) {
+                } catch (Exception ex) {
+                    Logger.printException(() -> "Could not parse playlist url", ex);
                 }
             }
             nodeTexts.add(text);
