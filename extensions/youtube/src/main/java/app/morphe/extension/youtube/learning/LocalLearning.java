@@ -212,7 +212,9 @@ public final class LocalLearning {
             // in any language, stop counting as interests.
             engine.observe(title);
             final double score = engine.score(title, contextText, currentTimeBucket(), now);
-            final boolean hide = engine.shouldHide(score, Settings.LOCAL_LEARNING_STRICTNESS.get(),
+            // A blocked channel is hidden right away, with no minimum of watched videos.
+            final boolean hide = engine.isBlocked(contextText)
+                    || engine.shouldHide(score, Settings.LOCAL_LEARNING_STRICTNESS.get(),
                     Settings.LOCAL_LEARNING_MIN_VIDEOS.get());
             decisions.put(key, new Decision(hide, now + DECISION_TTL_MILLISECONDS));
             if (hide) {
@@ -225,6 +227,92 @@ public final class LocalLearning {
             return hide;
         }
     }
+
+    // region Managing what was learned
+
+    private static final int MAX_IMPORT_CHARACTERS = 4_000_000;
+
+    /**
+     * @param skipped True for what was skipped, false for what was liked.
+     */
+    public static java.util.List<LearningEngine.Learned> getLearned(boolean skipped, int count) {
+        synchronized (LOCK) {
+            ensureLoaded();
+            return engine.topLearned(skipped, count, System.currentTimeMillis());
+        }
+    }
+
+    /**
+     * @param key {@link LearningEngine.Learned#key}.
+     */
+    public static void forget(String key) {
+        synchronized (LOCK) {
+            ensureLoaded();
+            engine.forget(key);
+            decisions.clear();
+        }
+        scheduleSave();
+    }
+
+    public static void blockChannel(String channelName) {
+        synchronized (LOCK) {
+            ensureLoaded();
+            engine.blockChannel(channelName);
+            decisions.clear();
+        }
+        scheduleSave();
+    }
+
+    public static void unblockChannel(String channelName) {
+        synchronized (LOCK) {
+            ensureLoaded();
+            engine.unblockChannel(channelName);
+            decisions.clear();
+        }
+        scheduleSave();
+    }
+
+    public static java.util.List<String> getBlockedChannels() {
+        synchronized (LOCK) {
+            ensureLoaded();
+            return engine.getBlockedChannels();
+        }
+    }
+
+    /**
+     * @return The whole profile as text. It holds the words and channels of what was watched.
+     */
+    public static String exportProfile() {
+        synchronized (LOCK) {
+            ensureLoaded();
+            return engine.serialize();
+        }
+    }
+
+    /**
+     * Replaces the profile. Nothing changes if the text is not a profile.
+     *
+     * @return If the text was a profile.
+     */
+    public static boolean importProfile(String data) {
+        if (data == null || data.length() > MAX_IMPORT_CHARACTERS) {
+            return false;
+        }
+        // Text pasted from Windows or a chat app can have other line endings.
+        final String text = data.replace("\r\n", "\n").replace('\r', '\n').trim() + "\n";
+        if (!new LearningEngine().deserialize(text)) {
+            return false;
+        }
+        synchronized (LOCK) {
+            ensureLoaded();
+            engine.deserialize(text);
+            decisions.clear();
+        }
+        scheduleSave();
+        return true;
+    }
+
+    // endregion
 
     private static int currentTimeBucket() {
         final Calendar calendar = Calendar.getInstance();

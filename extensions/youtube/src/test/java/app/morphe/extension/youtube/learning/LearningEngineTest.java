@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 import java.util.Arrays;
+import java.util.List;
 
 public class LearningEngineTest {
 
@@ -205,5 +206,56 @@ public class LearningEngineTest {
         assertTrue(engine.deserialize("morphe-learning-v1\n3\nt:cook\t0.5000\t100\n"));
         assertEquals(3, engine.getEventCount());
         assertEquals(1, engine.getEntryCount());
+    }
+
+    @Test
+    public void topLearnedSeparatesSkippedFromLikedAndHidesTimeCopies() {
+        LearningEngine engine = new LearningEngine();
+        for (int i = 0; i < 4; i++) {
+            engine.learn("cricket highlights", "sports tv", -1.0, 2, 1_000_000L);
+            engine.learn("garden pruning", "green thumb", 1.0, 2, 1_000_000L);
+        }
+        List<LearningEngine.Learned> skipped = engine.topLearned(true, 10, 1_000_000L);
+        List<LearningEngine.Learned> liked = engine.topLearned(false, 10, 1_000_000L);
+        assertTrue(skipped.size() >= 3);
+        assertTrue(skipped.stream().allMatch(l -> l.weight < 0));
+        assertTrue(liked.stream().allMatch(l -> l.weight > 0));
+        assertTrue(skipped.stream().anyMatch(l -> l.isChannel && l.label.equals("sports tv")));
+        assertTrue(skipped.stream().noneMatch(l -> l.key.startsWith("b")));
+        assertEquals(1, engine.topLearned(true, 1, 1_000_000L).size());
+    }
+
+    @Test
+    public void forgetRemovesAWordAndItsTimeOfWeekCopies() {
+        LearningEngine engine = new LearningEngine();
+        for (int i = 0; i < 4; i++) {
+            engine.learn("cricket highlights", "", -1.0, 2, 1_000_000L);
+        }
+        double before = engine.score("cricket", "", 2, 1_000_000L);
+        assertTrue(before < -0.5);
+        engine.forget("t:cricket");
+        assertEquals(0.0, engine.score("cricket", "", 2, 1_000_000L), 0.0001);
+    }
+
+    @Test
+    public void blockedChannelIsFoundInTheCardText() {
+        LearningEngine engine = new LearningEngine();
+        engine.blockChannel("  Sports TV ");
+        assertTrue(engine.isBlocked("Sports TV 1.2M views 3 days ago"));
+        assertFalse(engine.isBlocked("Esports TVs 1.2M views"));
+        assertFalse(engine.isBlocked(""));
+        engine.unblockChannel("sports tv");
+        assertFalse(engine.isBlocked("Sports TV 1.2M views"));
+    }
+
+    @Test
+    public void blockedChannelsSurviveSerializationAndClear() {
+        LearningEngine engine = new LearningEngine();
+        engine.blockChannel("Sports TV");
+        LearningEngine copy = new LearningEngine();
+        assertTrue(copy.deserialize(engine.serialize()));
+        assertEquals(Arrays.asList("sports tv"), copy.getBlockedChannels());
+        copy.clear();
+        assertTrue(copy.getBlockedChannels().isEmpty());
     }
 }

@@ -30,6 +30,7 @@ import app.morphe.patches.youtube.video.information.videoTimeHook
 
 private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/youtube/learning/LocalLearning;"
+private const val PREFERENCES_PACKAGE = "app.morphe.extension.youtube.settings.preference"
 private const val LOCAL_LEARNING_FILTER =
     "Lapp/morphe/extension/youtube/patches/components/LocalLearningFilter;"
 
@@ -62,6 +63,19 @@ val localLearningPatch = patch(
                     SwitchPreference("morphe_local_learning_hide_home"),
                     TextPreference("morphe_local_learning_strictness", inputType = InputType.NUMBER),
                     TextPreference("morphe_local_learning_min_videos", inputType = InputType.NUMBER),
+                    NonInteractivePreference(
+                        key = "morphe_local_learning_learned",
+                        tag = "$PREFERENCES_PACKAGE.LocalLearningPreference",
+                        selectable = true,
+                        dependency = "morphe_local_learning"
+                    ),
+                    TextPreference(
+                        key = null,
+                        titleKey = "morphe_local_learning_ie_title",
+                        summaryKey = "morphe_local_learning_ie_summary",
+                        inputType = InputType.TEXT_MULTI_LINE,
+                        tag = "$PREFERENCES_PACKAGE.LocalLearningImportExportPreference"
+                    ),
                     SwitchPreference("morphe_local_learning_erase"),
                     screenInfoPreferenceCategory(
                         key = "morphe_local_learning_about_category",

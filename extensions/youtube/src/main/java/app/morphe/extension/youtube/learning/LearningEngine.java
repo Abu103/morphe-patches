@@ -42,6 +42,9 @@ public final class LearningEngine {
     static final double TIME_BUCKET_SHARE = 0.35;
 
     static final int MAX_ENTRIES = 6000;
+    static final int MAX_BLOCKED_CHANNELS = 500;
+    /** Weights weaker than this are noise, and are not shown as something that was learned. */
+    static final double MIN_SHOWN_WEIGHT = 0.15;
     static final int MIN_CHANNEL_NAME_LENGTH = 3;
     /** Videos shorter than this carry no useful watch-fraction signal. */
     static final long MIN_VIDEO_LENGTH_MS = 60_000;
@@ -83,6 +86,8 @@ public final class LearningEngine {
     /** In how many seen titles each word appeared. Words that appear everywhere say little about a video. */
     private final Map<String, Integer> titleFrequency = new HashMap<>();
     private int titlesSeen;
+    /** Channels the user never wants to see in the feed, as clean lowercase names. */
+    private final java.util.Set<String> blockedChannels = new java.util.LinkedHashSet<>();
     /** Learned channel names. Null if the entries changed since it was built. */
     private List<String> channelNamesCache;
 
@@ -110,6 +115,7 @@ public final class LearningEngine {
         channelNamesCache = null;
         entries.clear();
         titleFrequency.clear();
+        blockedChannels.clear();
         titlesSeen = 0;
         eventCount = 0;
     }
@@ -254,6 +260,97 @@ public final class LearningEngine {
         return score <= threshold;
     }
 
+
+    /** One thing that was learned, for showing the user and letting them take it back. */
+    public static final class Learned {
+        /** Pass to {@link #forget(String)}. */
+        public final String key;
+        /** The word or channel name. */
+        public final String label;
+        public final boolean isChannel;
+        /** Negative for skipped, positive for liked. */
+        public final double weight;
+
+        Learned(String key, double weight) {
+            this.key = key;
+            this.isChannel = key.startsWith(CHANNEL_PREFIX);
+            this.label = key.substring(CHANNEL_PREFIX.length());
+            this.weight = weight;
+        }
+    }
+
+    /**
+     * @param skipped True for what was skipped, false for what was liked.
+     * @return The strongest words and channels in that direction, strongest first.
+     */
+    public List<Learned> topLearned(boolean skipped, int count, long nowMs) {
+        final long day = nowMs / MILLISECONDS_PER_DAY;
+        final List<Learned> all = new ArrayList<>();
+        for (Map.Entry<String, Entry> e : entries.entrySet()) {
+            final String key = e.getKey();
+            if (!key.startsWith(TOKEN_PREFIX) && !key.startsWith(CHANNEL_PREFIX)) {
+                continue; // Time of week copies are not shown.
+            }
+            final double weight = decayed(e.getValue(), day);
+            if (skipped ? weight <= -MIN_SHOWN_WEIGHT : weight >= MIN_SHOWN_WEIGHT) {
+                all.add(new Learned(key, weight));
+            }
+        }
+        Collections.sort(all, (a, b) -> skipped
+                ? Double.compare(a.weight, b.weight)
+                : Double.compare(b.weight, a.weight));
+        return all.size() > count ? new ArrayList<>(all.subList(0, count)) : all;
+    }
+
+    /**
+     * Takes back something that was learned, including its time of week copies.
+     *
+     * @param key {@link Learned#key}.
+     */
+    public void forget(String key) {
+        entries.remove(key);
+        for (int bucket = 0; bucket < 8; bucket++) {
+            entries.remove(BUCKET_PREFIX + bucket + key);
+        }
+        channelNamesCache = null;
+    }
+
+    /**
+     * Hides every feed video of a channel, whatever was learned.
+     */
+    public void blockChannel(String channelName) {
+        final String name = cleanKey(channelName);
+        if (name.length() >= MIN_CHANNEL_NAME_LENGTH && blockedChannels.size() < MAX_BLOCKED_CHANNELS) {
+            blockedChannels.add(name);
+        }
+    }
+
+    public void unblockChannel(String channelName) {
+        blockedChannels.remove(cleanKey(channelName));
+    }
+
+    public List<String> getBlockedChannels() {
+        final List<String> names = new ArrayList<>(blockedChannels);
+        Collections.sort(names);
+        return names;
+    }
+
+    /**
+     * @param contextText Text that shows the channel, such as the line below the title in a feed.
+     */
+    public boolean isBlocked(String contextText) {
+        if (blockedChannels.isEmpty() || contextText == null || contextText.isEmpty()) {
+            return false;
+        }
+        final String text = contextText.toLowerCase(Locale.ROOT);
+        for (String name : blockedChannels) {
+            if (containsWord(text, name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Counts the words of a title that was shown in the feed. Call once for each different title.
      */
@@ -362,6 +459,7 @@ public final class LearningEngine {
     private static final String HEADER_V1 = "morphe-learning-v1";
     private static final String FREQUENCY_LINE = "d";
     private static final String TITLES_LINE = "n";
+    private static final String BLOCKED_LINE = "x";
 
     public String serialize() {
         final StringBuilder sb = new StringBuilder(entries.size() * 24);
@@ -374,6 +472,9 @@ public final class LearningEngine {
                     .append(e.getValue().updatedDay).append('\n');
         }
         sb.append(TITLES_LINE).append('\t').append(titlesSeen).append('\t').append(0).append('\n');
+        for (String name : blockedChannels) {
+            sb.append(BLOCKED_LINE).append('\t').append(name).append('\t').append(0).append('\n');
+        }
         for (Map.Entry<String, Integer> e : titleFrequency.entrySet()) {
             sb.append(FREQUENCY_LINE).append('\t').append(e.getKey()).append('\t').append(e.getValue()).append('\n');
         }
@@ -399,6 +500,10 @@ public final class LearningEngine {
                 if (parts.length != 3) continue;
                 if (parts[0].equals(TITLES_LINE)) {
                     titlesSeen = Integer.parseInt(parts[1]);
+                    continue;
+                }
+                if (parts[0].equals(BLOCKED_LINE)) {
+                    blockChannel(parts[1]);
                     continue;
                 }
                 if (parts[0].equals(FREQUENCY_LINE)) {
