@@ -64,6 +64,12 @@ val localLearningPatch = patch(
                     TextPreference("morphe_local_learning_strictness", inputType = InputType.NUMBER),
                     TextPreference("morphe_local_learning_min_videos", inputType = InputType.NUMBER),
                     NonInteractivePreference(
+                        key = "morphe_local_learning_taste",
+                        tag = "$PREFERENCES_PACKAGE.LocalLearningTastePreference",
+                        selectable = true,
+                        dependency = "morphe_local_learning"
+                    ),
+                    NonInteractivePreference(
                         key = "morphe_local_learning_learned",
                         tag = "$PREFERENCES_PACKAGE.LocalLearningPreference",
                         selectable = true,

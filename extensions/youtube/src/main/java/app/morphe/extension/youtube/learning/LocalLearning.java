@@ -150,8 +150,10 @@ public final class LocalLearning {
 
         synchronized (LOCK) {
             ensureLoaded();
+            final int bucket = currentTimeBucket();
             engine.learn(s.title, LearningEngine.cleanKey(s.channel), signal,
-                    currentTimeBucket(), System.currentTimeMillis());
+                    bucket, System.currentTimeMillis());
+            engine.recordWatch(bucket, s.watchedMs, s.lengthMs);
             decisions.clear();
         }
         Logger.printDebug(() -> "Learned signal " + signal + " from: " + s.title);
@@ -276,6 +278,16 @@ public final class LocalLearning {
         synchronized (LOCK) {
             ensureLoaded();
             return engine.getBlockedChannels();
+        }
+    }
+
+    /**
+     * @return Numbers about how the user watches, for the taste screen.
+     */
+    public static TasteProfile.Snapshot getTaste() {
+        synchronized (LOCK) {
+            ensureLoaded();
+            return engine.taste(currentTimeBucket(), System.currentTimeMillis());
         }
     }
 

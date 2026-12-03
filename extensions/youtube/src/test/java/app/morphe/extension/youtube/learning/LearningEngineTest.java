@@ -2,11 +2,13 @@ package app.morphe.extension.youtube.learning;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 public class LearningEngineTest {
@@ -257,5 +259,111 @@ public class LearningEngineTest {
         assertEquals(Arrays.asList("sports tv"), copy.getBlockedChannels());
         copy.clear();
         assertTrue(copy.getBlockedChannels().isEmpty());
+    }
+
+    private static final long MIN = 60_000L;
+
+    @Test
+    public void tallyCountsOutcomesAndLengthClasses() {
+        WatchTally t = new WatchTally();
+        t.record(5_000, 10 * MIN);        // skipped, 5-15 min
+        t.record(10 * MIN, 10 * MIN);     // finished, 5-15 min
+        t.record(20 * MIN, 40 * MIN);     // half, 30-60 min
+        t.record(1_000, 10_000);          // too short, ignored
+        assertEquals(3, t.videos);
+        assertEquals(1, t.skipped);
+        assertEquals(1, t.finished);
+        assertEquals(2, t.lengthAll[1]);
+        assertEquals(1, t.lengthAll[3]);
+        assertEquals(1, t.lengthEngaged[1]);
+        assertEquals(1, t.lengthEngaged[3]);
+    }
+
+    @Test
+    public void tallySurvivesSerializationAndRejectsGarbage() {
+        WatchTally t = new WatchTally();
+        t.record(10 * MIN, 10 * MIN);
+        t.record(20 * MIN, 90 * MIN);
+        WatchTally copy = new WatchTally();
+        assertTrue(copy.deserialize(t.serialize()));
+        assertEquals(t.serialize(), copy.serialize());
+        assertFalse(copy.deserialize("1,2,3"));
+        assertFalse(copy.deserialize("a,b,c,d,e,f,g,h,i,j,k,l,m,n,o"));
+        assertFalse(copy.deserialize("-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0"));
+    }
+
+    @Test
+    public void tasteIsNewcomerUntilEnoughVideosWereWatched() {
+        LearningEngine engine = new LearningEngine();
+        for (int i = 0; i < 4; i++) engine.recordWatch(2, 10 * MIN, 10 * MIN);
+        TasteProfile.Snapshot snap = engine.taste(2, 1_000_000L);
+        assertEquals(4, snap.videos);
+        assertEquals(TasteProfile.Persona.NEWCOMER, snap.persona);
+        assertEquals(0.04, snap.maturity, 0.0001);
+        assertNull(snap.nowAxes);
+    }
+
+    @Test
+    public void completionistFinishesMostVideos() {
+        LearningEngine engine = new LearningEngine();
+        for (int i = 0; i < 30; i++) engine.recordWatch(2, 9 * MIN, 10 * MIN);
+        TasteProfile.Snapshot snap = engine.taste(2, 1_000_000L);
+        assertEquals(TasteProfile.Persona.COMPLETIONIST, snap.persona);
+        assertEquals(1.0, snap.finishedRate, 0.0001);
+        assertEquals(0.9, snap.averageWatched, 0.001);
+        assertEquals(0.0, snap.skippedRate, 0.0001);
+        assertEquals(1.0, snap.lengthShare[1], 0.0001);
+    }
+
+    @Test
+    public void skimmerSkipsOften() {
+        LearningEngine engine = new LearningEngine();
+        for (int i = 0; i < 20; i++) engine.recordWatch(2, 5_000, 10 * MIN);
+        for (int i = 0; i < 10; i++) engine.recordWatch(2, 2 * MIN, 10 * MIN);
+        TasteProfile.Snapshot snap = engine.taste(2, 1_000_000L);
+        assertEquals(TasteProfile.Persona.SKIMMER, snap.persona);
+        assertTrue(snap.profileAxes[TasteProfile.AXIS_PICKY] > 0.6);
+    }
+
+    @Test
+    public void nowIsOnlyComparedWhenTheCurrentPartOfTheWeekHasEnoughVideos() {
+        LearningEngine engine = new LearningEngine();
+        for (int i = 0; i < 6; i++) engine.recordWatch(1, 10 * MIN, 10 * MIN);
+        for (int i = 0; i < 6; i++) engine.recordWatch(2, 3_000, 10 * MIN);
+        TasteProfile.Snapshot evening = engine.taste(2, 1_000_000L);
+        assertTrue(evening.nowAxes != null);
+        assertEquals(1.0, evening.profileAxes[TasteProfile.AXIS_FINISHING] * 2, 0.0001);
+        assertEquals(0.0, evening.nowAxes[TasteProfile.AXIS_FINISHING], 0.0001);
+        assertNull(engine.taste(5, 1_000_000L).nowAxes);
+        assertEquals(6, evening.videosByBucket[1]);
+    }
+
+    @Test
+    public void varietyGrowsWithTheNumberOfEvenlyLikedInterests() {
+        assertEquals(0.0, TasteProfile.variety(Arrays.asList(1.0)), 0.0001);
+        double few = TasteProfile.variety(Arrays.asList(1.0, 1.0, 1.0));
+        double many = TasteProfile.variety(Collections.nCopies(40, 1.0));
+        assertTrue(few > 0 && many > few && many <= 1.0);
+        double lopsided = TasteProfile.variety(Arrays.asList(3.0, 0.15, 0.15, 0.15, 0.15));
+        assertTrue(lopsided < TasteProfile.variety(Collections.nCopies(5, 1.0)));
+    }
+
+    @Test
+    public void tallyIsPartOfTheProfileAndClearedWithIt() {
+        LearningEngine engine = new LearningEngine();
+        for (int i = 0; i < 12; i++) engine.recordWatch(3, 10 * MIN, 10 * MIN);
+        LearningEngine copy = new LearningEngine();
+        assertTrue(copy.deserialize(engine.serialize()));
+        assertEquals(12, copy.taste(3, 1_000_000L).videos);
+        copy.clear();
+        assertEquals(0, copy.taste(3, 1_000_000L).videos);
+    }
+
+    @Test
+    public void profileFromTheSecondVersionStillLoadsWithAnEmptyTally() {
+        LearningEngine engine = new LearningEngine();
+        assertTrue(engine.deserialize("morphe-learning-v2\n3\nt:cook\t0.5000\t100\nn\t10\t0\n"));
+        assertEquals(0, engine.taste(0, 1_000_000L).videos);
+        assertEquals(1, engine.taste(0, 1_000_000L).words);
     }
 }

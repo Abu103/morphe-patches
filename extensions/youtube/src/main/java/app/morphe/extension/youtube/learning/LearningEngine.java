@@ -41,6 +41,7 @@ public final class LearningEngine {
     /** Share of the score that comes from the time-of-week profile. */
     static final double TIME_BUCKET_SHARE = 0.35;
 
+    static final int TIME_BUCKETS = 8;
     static final int MAX_ENTRIES = 6000;
     static final int MAX_BLOCKED_CHANNELS = 500;
     /** Weights weaker than this are noise, and are not shown as something that was learned. */
@@ -86,6 +87,8 @@ public final class LearningEngine {
     /** In how many seen titles each word appeared. Words that appear everywhere say little about a video. */
     private final Map<String, Integer> titleFrequency = new HashMap<>();
     private int titlesSeen;
+    /** How videos were watched, for each of the {@link #TIME_BUCKETS} parts of the week. */
+    private final WatchTally[] tallies = newTallies();
     /** Channels the user never wants to see in the feed, as clean lowercase names. */
     private final java.util.Set<String> blockedChannels = new java.util.LinkedHashSet<>();
     /** Learned channel names. Null if the entries changed since it was built. */
@@ -116,6 +119,7 @@ public final class LearningEngine {
         entries.clear();
         titleFrequency.clear();
         blockedChannels.clear();
+        for (WatchTally tally : tallies) tally.reset();
         titlesSeen = 0;
         eventCount = 0;
     }
@@ -260,6 +264,76 @@ public final class LearningEngine {
         return score <= threshold;
     }
 
+
+
+    private static WatchTally[] newTallies() {
+        final WatchTally[] all = new WatchTally[TIME_BUCKETS];
+        for (int i = 0; i < all.length; i++) all[i] = new WatchTally();
+        return all;
+    }
+
+    /**
+     * Records how a video was watched, for the numbers of {@link #taste}. Call together with {@link #learn}.
+     */
+    public void recordWatch(int bucket, long watchedMs, long videoLengthMs) {
+        if (bucket >= 0 && bucket < TIME_BUCKETS) {
+            tallies[bucket].record(watchedMs, videoLengthMs);
+        }
+    }
+
+    /**
+     * @param bucket The part of the week to read word weights from, or -1 for all of it.
+     * @return The positive weights of words, which are the topics that were liked.
+     */
+    private List<Double> positiveWordWeights(int bucket, long day) {
+        final String prefix = bucket < 0 ? TOKEN_PREFIX : BUCKET_PREFIX + bucket + TOKEN_PREFIX;
+        final List<Double> weights = new ArrayList<>();
+        for (Map.Entry<String, Entry> e : entries.entrySet()) {
+            if (e.getKey().startsWith(prefix)) {
+                final double w = decayed(e.getValue(), day);
+                if (w >= MIN_SHOWN_WEIGHT) weights.add(w);
+            }
+        }
+        return weights;
+    }
+
+    /**
+     * @param currentBucket The part of the week it is now, see {@link #timeBucket}.
+     */
+    public TasteProfile.Snapshot taste(int currentBucket, long nowMs) {
+        final long day = nowMs / MILLISECONDS_PER_DAY;
+        final WatchTally total = new WatchTally();
+        for (WatchTally tally : tallies) total.add(tally);
+
+        final TasteProfile.Snapshot snap = new TasteProfile.Snapshot();
+        snap.videos = (int) Math.min(Integer.MAX_VALUE, total.videos);
+        snap.maturity = Math.min(1.0, (double) total.videos / TasteProfile.MATURE_VIDEOS);
+        snap.profileAxes = TasteProfile.axes(total, positiveWordWeights(-1, day));
+        snap.persona = TasteProfile.persona(snap.videos, snap.profileAxes);
+        snap.lengthShare = TasteProfile.lengthShare(total);
+        snap.currentBucket = currentBucket;
+        for (int i = 0; i < TIME_BUCKETS; i++) snap.videosByBucket[i] = tallies[i].videos;
+        if (total.videos > 0) {
+            snap.averageWatched = total.fractionMilli / 1000.0 / total.videos;
+            snap.finishedRate = (double) total.finished / total.videos;
+            snap.skippedRate = (double) total.skipped / total.videos;
+        }
+        snap.watchedMs = total.watchedMs;
+
+        if (currentBucket >= 0 && currentBucket < TIME_BUCKETS
+                && tallies[currentBucket].videos >= TasteProfile.NOW_MIN_VIDEOS) {
+            snap.nowAxes = TasteProfile.axes(tallies[currentBucket], positiveWordWeights(currentBucket, day));
+            snap.lengthShareNow = TasteProfile.lengthShare(tallies[currentBucket]);
+        }
+
+        for (String key : entries.keySet()) {
+            if (key.startsWith(TOKEN_PREFIX)) snap.words++;
+            else if (key.startsWith(CHANNEL_PREFIX)) snap.channels++;
+        }
+        snap.titlesSeen = titlesSeen;
+        snap.blockedChannels = blockedChannels.size();
+        return snap;
+    }
 
     /** One thing that was learned, for showing the user and letting them take it back. */
     public static final class Learned {
@@ -455,11 +529,13 @@ public final class LearningEngine {
 
     // Persistence. Line based text, no external parser.
 
-    private static final String HEADER = "morphe-learning-v2";
+    private static final String HEADER = "morphe-learning-v3";
+    private static final String HEADER_V2 = "morphe-learning-v2";
     private static final String HEADER_V1 = "morphe-learning-v1";
     private static final String FREQUENCY_LINE = "d";
     private static final String TITLES_LINE = "n";
     private static final String BLOCKED_LINE = "x";
+    private static final String TALLY_LINE = "s";
 
     public String serialize() {
         final StringBuilder sb = new StringBuilder(entries.size() * 24);
@@ -472,6 +548,11 @@ public final class LearningEngine {
                     .append(e.getValue().updatedDay).append('\n');
         }
         sb.append(TITLES_LINE).append('\t').append(titlesSeen).append('\t').append(0).append('\n');
+        for (int i = 0; i < TIME_BUCKETS; i++) {
+            if (!tallies[i].isEmpty()) {
+                sb.append(TALLY_LINE).append('\t').append(i).append('\t').append(tallies[i].serialize()).append('\n');
+            }
+        }
         for (String name : blockedChannels) {
             sb.append(BLOCKED_LINE).append('\t').append(name).append('\t').append(0).append('\n');
         }
@@ -490,7 +571,7 @@ public final class LearningEngine {
             return false;
         }
         final String[] lines = data.split("\n");
-        if (lines.length < 2 || !(lines[0].equals(HEADER) || lines[0].equals(HEADER_V1))) {
+        if (lines.length < 2 || !(lines[0].equals(HEADER) || lines[0].equals(HEADER_V2) || lines[0].equals(HEADER_V1))) {
             return false;
         }
         try {
@@ -500,6 +581,13 @@ public final class LearningEngine {
                 if (parts.length != 3) continue;
                 if (parts[0].equals(TITLES_LINE)) {
                     titlesSeen = Integer.parseInt(parts[1]);
+                    continue;
+                }
+                if (parts[0].equals(TALLY_LINE)) {
+                    final int bucket = Integer.parseInt(parts[1]);
+                    if (bucket < 0 || bucket >= TIME_BUCKETS || !tallies[bucket].deserialize(parts[2])) {
+                        throw new NumberFormatException("bad tally");
+                    }
                     continue;
                 }
                 if (parts[0].equals(BLOCKED_LINE)) {
