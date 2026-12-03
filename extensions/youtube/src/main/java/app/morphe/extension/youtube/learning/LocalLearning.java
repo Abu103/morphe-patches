@@ -152,6 +152,7 @@ public final class LocalLearning {
             ensureLoaded();
             engine.learn(s.title, LearningEngine.cleanKey(s.channel), signal,
                     currentTimeBucket(), System.currentTimeMillis());
+            decisions.clear();
         }
         Logger.printDebug(() -> "Learned signal " + signal + " from: " + s.title);
         scheduleSave();
@@ -165,14 +166,63 @@ public final class LocalLearning {
     }
 
     /**
+     * YouTube builds a card from nested layout items and asks about the same card once for each level, and
+     * again when it scrolls back into view. The answer for a card is kept for this long, so each card is
+     * scored once. It is short so that a changed setting or a new lesson is not ignored for long.
+     */
+    private static final long DECISION_TTL_MILLISECONDS = 30_000;
+    private static final int MAX_DECISIONS = 256;
+    /** Counted words are saved after this many new cards, not on every card, so scrolling does not write the file. */
+    private static final int SAVE_EVERY_OBSERVATIONS = 25;
+    private static int unsavedObservations;
+
+    private static final class Decision {
+        final boolean hide;
+        final long expires;
+
+        Decision(boolean hide, long expires) {
+            this.hide = hide;
+            this.expires = expires;
+        }
+    }
+
+    /** Guarded by {@link #LOCK}. Least recently used cards are dropped first. */
+    private static final java.util.LinkedHashMap<String, Decision> decisions =
+            new java.util.LinkedHashMap<String, Decision>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<String, Decision> eldest) {
+                    return size() > MAX_DECISIONS;
+                }
+            };
+
+    /**
      * @param contextText The line below the title of a video, which shows the channel.
      */
     static boolean shouldHide(String title, String contextText) {
+        final long now = System.currentTimeMillis();
+        final String key = title + '\u0000' + contextText;
         synchronized (LOCK) {
             ensureLoaded();
-            final double score = engine.score(title, contextText, currentTimeBucket(), System.currentTimeMillis());
-            return engine.shouldHide(score, Settings.LOCAL_LEARNING_STRICTNESS.get(),
+            final Decision cached = decisions.get(key);
+            if (cached != null && cached.expires > now) {
+                return cached.hide;
+            }
+
+            // First time this card is seen. Count its words so that words found in every title,
+            // in any language, stop counting as interests.
+            engine.observe(title);
+            final double score = engine.score(title, contextText, currentTimeBucket(), now);
+            final boolean hide = engine.shouldHide(score, Settings.LOCAL_LEARNING_STRICTNESS.get(),
                     Settings.LOCAL_LEARNING_MIN_VIDEOS.get());
+            decisions.put(key, new Decision(hide, now + DECISION_TTL_MILLISECONDS));
+            if (hide) {
+                Logger.printDebug(() -> "Hid video, score: " + score + " title: " + title);
+            }
+            if (++unsavedObservations >= SAVE_EVERY_OBSERVATIONS) {
+                unsavedObservations = 0;
+                scheduleSave();
+            }
+            return hide;
         }
     }
 

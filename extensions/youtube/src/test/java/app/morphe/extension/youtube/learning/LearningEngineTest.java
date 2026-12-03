@@ -160,4 +160,50 @@ public class LearningEngineTest {
         assertEquals(6, LearningEngine.timeBucket(20, true));
         assertEquals(3, LearningEngine.timeBucket(2, false));
     }
+
+    @Test
+    public void wordInEveryTitleCountsLessOnceEnoughTitlesWereSeen() {
+        LearningEngine engine = new LearningEngine();
+        assertEquals(1.0, engine.commonnessWeight("vlog"), 0.0001);
+        for (int i = 0; i < 100; i++) {
+            engine.observe("vlog number" + i + " trip");
+        }
+        assertEquals(LearningEngine.COMMON_MIN_WEIGHT, engine.commonnessWeight("vlog"), 0.0001);
+        assertEquals(1.0, engine.commonnessWeight("neverseen"), 0.0001);
+    }
+
+    @Test
+    public void commonWordsAreNotMistakenForInterestInAnyLanguage() {
+        LearningEngine engine = new LearningEngine();
+        // "समाचार" starts in every title, like a function word that no list knows about.
+        for (int i = 0; i < 100; i++) {
+            engine.observe("समाचार विषय" + i + " अलग" + i);
+        }
+        for (int i = 0; i < 12; i++) {
+            engine.learn("समाचार क्रिकेट" + i, "", -1.0, 0, 1_000_000L * (i + 1));
+        }
+        double common = engine.score("समाचार खेती", "", 0, 20_000_000L);
+        double topic = engine.score("तालाब क्रिकेट" + 3, "", 0, 20_000_000L);
+        assertTrue("A word in every title must not decide the score", Math.abs(common) < 0.2);
+        assertTrue(topic <= 0);
+    }
+
+    @Test
+    public void frequenciesSurviveSerialization() {
+        LearningEngine engine = new LearningEngine();
+        for (int i = 0; i < 100; i++) {
+            engine.observe("vlog number" + i + " trip");
+        }
+        LearningEngine copy = new LearningEngine();
+        assertTrue(copy.deserialize(engine.serialize()));
+        assertEquals(LearningEngine.COMMON_MIN_WEIGHT, copy.commonnessWeight("vlog"), 0.0001);
+    }
+
+    @Test
+    public void profileFromTheFirstVersionStillLoads() {
+        LearningEngine engine = new LearningEngine();
+        assertTrue(engine.deserialize("morphe-learning-v1\n3\nt:cook\t0.5000\t100\n"));
+        assertEquals(3, engine.getEventCount());
+        assertEquals(1, engine.getEntryCount());
+    }
 }

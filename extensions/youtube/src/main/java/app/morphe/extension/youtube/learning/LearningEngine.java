@@ -42,7 +42,6 @@ public final class LearningEngine {
     static final double TIME_BUCKET_SHARE = 0.35;
 
     static final int MAX_ENTRIES = 6000;
-    static final int MIN_TOKEN_LENGTH = 3;
     static final int MIN_CHANNEL_NAME_LENGTH = 3;
     /** Videos shorter than this carry no useful watch-fraction signal. */
     static final long MIN_VIDEO_LENGTH_MS = 60_000;
@@ -52,15 +51,22 @@ public final class LearningEngine {
     /** A skip is weaker evidence than a finished video: people also bail out of videos they open by mistake. */
     static final double SKIP_SIGNAL = -0.5;
 
+    /**
+     * Titles that must be seen before the document frequency is trusted. Until then every word counts fully.
+     */
+    static final int FREQUENCY_MIN_TITLES = 60;
+    /** Share of titles a word can appear in before it starts to count less. */
+    static final double COMMON_SHARE_START = 0.06;
+    /** Share of titles at which a word counts the least. Function words of any language reach this. */
+    static final double COMMON_SHARE_FLOOR = 0.20;
+    static final double COMMON_MIN_WEIGHT = 0.15;
+    static final int MAX_FREQUENCY_ENTRIES = 5000;
+    /** Counts are halved when this many titles were seen, so the profile follows what the feed is now. */
+    static final int FREQUENCY_WINDOW_TITLES = 20_000;
+
     private static final String CHANNEL_PREFIX = "c:";
     private static final String TOKEN_PREFIX = "t:";
     private static final String BUCKET_PREFIX = "b";
-
-    private static final Set<String> STOP_WORDS = new HashSet<>(java.util.Arrays.asList(
-            "the", "and", "for", "with", "this", "that", "from", "you", "your", "are", "was", "how",
-            "what", "why", "who", "when", "where", "not", "but", "all", "can", "will", "has", "have",
-            "had", "its", "our", "out", "now", "new", "official", "video", "videos", "full", "episode",
-            "part", "best", "top", "more", "most", "just", "into", "than", "then", "them", "they"));
 
     private static final class Entry {
         double weight;
@@ -74,6 +80,9 @@ public final class LearningEngine {
 
     private final Map<String, Entry> entries = new HashMap<>();
     private int eventCount;
+    /** In how many seen titles each word appeared. Words that appear everywhere say little about a video. */
+    private final Map<String, Integer> titleFrequency = new HashMap<>();
+    private int titlesSeen;
     /** Learned channel names. Null if the entries changed since it was built. */
     private List<String> channelNamesCache;
 
@@ -100,6 +109,8 @@ public final class LearningEngine {
     public void clear() {
         channelNamesCache = null;
         entries.clear();
+        titleFrequency.clear();
+        titlesSeen = 0;
         eventCount = 0;
     }
 
@@ -136,8 +147,9 @@ public final class LearningEngine {
         // normalization are applied only when scoring.
         for (String token : tokenize(title)) {
             final String key = TOKEN_PREFIX + token;
-            adjust(key, delta, day);
-            adjust(BUCKET_PREFIX + bucket + key, delta, day);
+            final double tokenDelta = delta * commonnessWeight(token);
+            adjust(key, tokenDelta, day);
+            adjust(BUCKET_PREFIX + bucket + key, tokenDelta, day);
         }
         if (!channelKey.isEmpty()) {
             final String key = CHANNEL_PREFIX + channelKey;
@@ -165,8 +177,9 @@ public final class LearningEngine {
             final double perToken = 1.0 / Math.sqrt(tokens.size());
             for (String token : tokens) {
                 final String key = TOKEN_PREFIX + token;
-                global += read(key, day) * perToken;
-                bucketed += read(BUCKET_PREFIX + bucket + key, day) * perToken;
+                final double weight = perToken * commonnessWeight(token);
+                global += read(key, day) * weight;
+                bucketed += read(BUCKET_PREFIX + bucket + key, day) * weight;
             }
         }
         final String channel = findChannel(contextText, day);
@@ -241,6 +254,64 @@ public final class LearningEngine {
         return score <= threshold;
     }
 
+    /**
+     * Counts the words of a title that was shown in the feed. Call once for each different title.
+     */
+    public void observe(String title) {
+        final Set<String> words = new HashSet<>(tokenize(title));
+        if (words.isEmpty()) {
+            return;
+        }
+        titlesSeen++;
+        for (String word : words) {
+            final Integer count = titleFrequency.get(word);
+            titleFrequency.put(word, count == null ? 1 : count + 1);
+        }
+        if (titlesSeen >= FREQUENCY_WINDOW_TITLES) {
+            halveFrequencies();
+        } else if (titleFrequency.size() > MAX_FREQUENCY_ENTRIES) {
+            dropRareFrequencies();
+        }
+    }
+
+    /**
+     * @return 1 for a word that is not common, down to {@link #COMMON_MIN_WEIGHT} for one that appears in
+     * a fifth of all titles, which is what the function words of every language do.
+     */
+    double commonnessWeight(String word) {
+        if (titlesSeen < FREQUENCY_MIN_TITLES) {
+            return 1;
+        }
+        final Integer count = titleFrequency.get(word);
+        if (count == null) {
+            return 1;
+        }
+        final double share = (double) count / titlesSeen;
+        if (share <= COMMON_SHARE_START) {
+            return 1;
+        }
+        final double t = Math.min(1, (share - COMMON_SHARE_START) / (COMMON_SHARE_FLOOR - COMMON_SHARE_START));
+        return 1 - t * (1 - COMMON_MIN_WEIGHT);
+    }
+
+    private void halveFrequencies() {
+        titlesSeen /= 2;
+        final java.util.Iterator<Map.Entry<String, Integer>> it = titleFrequency.entrySet().iterator();
+        while (it.hasNext()) {
+            final Map.Entry<String, Integer> e = it.next();
+            final int half = e.getValue() / 2;
+            if (half == 0) it.remove(); else e.setValue(half);
+        }
+    }
+
+    private void dropRareFrequencies() {
+        int threshold = 1;
+        while (titleFrequency.size() > MAX_FREQUENCY_ENTRIES * 3 / 4) {
+            final int limit = threshold++;
+            titleFrequency.values().removeIf(count -> count <= limit);
+        }
+    }
+
     private void adjust(String key, double delta, long day) {
         Entry entry = entries.get(key);
         if (entry == null) {
@@ -279,84 +350,18 @@ public final class LearningEngine {
     }
 
     /**
-     * Lowercase words, no stop words, with a light plural/suffix stem.
-     * Text without spaces (Chinese, Japanese) is split into overlapping pairs of characters.
+     * The words of a title in any language, without stop words. See {@link Tokenizer}.
      */
     public static List<String> tokenize(String text) {
-        final List<String> result = new ArrayList<>();
-        if (text == null || text.isEmpty()) {
-            return result;
-        }
-        final String lower = text.toLowerCase(Locale.ROOT);
-        final StringBuilder word = new StringBuilder();
-        final int length = lower.length();
-        for (int i = 0; i <= length; i++) {
-            final int cp = i < length ? lower.codePointAt(i) : ' ';
-            if (i < length && Character.charCount(cp) == 2) {
-                i++;
-            }
-            if (Character.isLetterOrDigit(cp)) {
-                word.appendCodePoint(cp);
-            } else if (word.length() > 0) {
-                addWord(word.toString(), result);
-                word.setLength(0);
-            }
-        }
-        return result;
-    }
-
-    private static void addWord(String word, List<String> out) {
-        if (hasNoSpaceScript(word)) {
-            final int[] cps = word.codePoints().toArray();
-            if (cps.length == 1) {
-                out.add(word);
-            }
-            for (int i = 0; i + 1 < cps.length; i++) {
-                out.add(new String(cps, i, 2));
-            }
-            return;
-        }
-        final String stem = stem(word);
-        if (stem.length() >= MIN_TOKEN_LENGTH && !STOP_WORDS.contains(stem) && !isNumber(stem)) {
-            out.add(stem);
-        }
-    }
-
-    private static boolean hasNoSpaceScript(String word) {
-        for (int i = 0; i < word.length(); ) {
-            final int cp = word.codePointAt(i);
-            final Character.UnicodeScript script = Character.UnicodeScript.of(cp);
-            if (script == Character.UnicodeScript.HAN || script == Character.UnicodeScript.HIRAGANA
-                    || script == Character.UnicodeScript.KATAKANA || script == Character.UnicodeScript.THAI) {
-                return true;
-            }
-            i += Character.charCount(cp);
-        }
-        return false;
-    }
-
-    private static boolean isNumber(String s) {
-        for (int i = 0; i < s.length(); i++) {
-            if (!Character.isDigit(s.charAt(i))) return false;
-        }
-        return true;
-    }
-
-    private static String stem(String w) {
-        if (w.length() > 5 && w.endsWith("ing")) return w.substring(0, w.length() - 3);
-        if (w.length() > 4 && w.endsWith("ies")) return w.substring(0, w.length() - 3) + "y";
-        if (w.length() > 4 && (w.endsWith("ches") || w.endsWith("shes") || w.endsWith("sses")
-                || w.endsWith("xes") || w.endsWith("zes"))) {
-            return w.substring(0, w.length() - 2);
-        }
-        if (w.length() > 3 && w.endsWith("s") && !w.endsWith("ss")) return w.substring(0, w.length() - 1);
-        if (w.length() > 4 && w.endsWith("ed")) return w.substring(0, w.length() - 2);
-        return w;
+        return Tokenizer.tokenize(text);
     }
 
     // Persistence. Line based text, no external parser.
 
-    private static final String HEADER = "morphe-learning-v1";
+    private static final String HEADER = "morphe-learning-v2";
+    private static final String HEADER_V1 = "morphe-learning-v1";
+    private static final String FREQUENCY_LINE = "d";
+    private static final String TITLES_LINE = "n";
 
     public String serialize() {
         final StringBuilder sb = new StringBuilder(entries.size() * 24);
@@ -367,6 +372,10 @@ public final class LearningEngine {
             sb.append(e.getKey()).append('\t')
                     .append(String.format(Locale.ROOT, "%.4f", e.getValue().weight)).append('\t')
                     .append(e.getValue().updatedDay).append('\n');
+        }
+        sb.append(TITLES_LINE).append('\t').append(titlesSeen).append('\t').append(0).append('\n');
+        for (Map.Entry<String, Integer> e : titleFrequency.entrySet()) {
+            sb.append(FREQUENCY_LINE).append('\t').append(e.getKey()).append('\t').append(e.getValue()).append('\n');
         }
         return sb.toString();
     }
@@ -380,7 +389,7 @@ public final class LearningEngine {
             return false;
         }
         final String[] lines = data.split("\n");
-        if (lines.length < 2 || !lines[0].equals(HEADER)) {
+        if (lines.length < 2 || !(lines[0].equals(HEADER) || lines[0].equals(HEADER_V1))) {
             return false;
         }
         try {
@@ -388,6 +397,14 @@ public final class LearningEngine {
             for (int i = 2; i < lines.length; i++) {
                 final String[] parts = lines[i].split("\t");
                 if (parts.length != 3) continue;
+                if (parts[0].equals(TITLES_LINE)) {
+                    titlesSeen = Integer.parseInt(parts[1]);
+                    continue;
+                }
+                if (parts[0].equals(FREQUENCY_LINE)) {
+                    titleFrequency.put(parts[1], Integer.parseInt(parts[2]));
+                    continue;
+                }
                 entries.put(parts[0], new Entry(Double.parseDouble(parts[1]), Long.parseLong(parts[2])));
             }
             channelNamesCache = null;
