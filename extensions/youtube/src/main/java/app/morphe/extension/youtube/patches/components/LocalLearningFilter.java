@@ -18,11 +18,13 @@ import app.morphe.extension.shared.patches.components.StringFilterGroup;
 import app.morphe.extension.youtube.innertube.ElementTexts.Element;
 import app.morphe.extension.youtube.innertube.ElementTexts.ElementModel;
 import app.morphe.extension.youtube.innertube.ElementTexts.LockupMetadataViewModel;
+import app.morphe.extension.youtube.innertube.ElementTexts.LockupViewModel;
 import app.morphe.extension.youtube.innertube.ElementTexts.MetadataPart;
 import app.morphe.extension.youtube.innertube.ElementTexts.MetadataRow;
 import app.morphe.extension.youtube.innertube.ElementTexts.VideoData;
 import app.morphe.extension.youtube.innertube.ElementTexts.VideoMetadata;
-import app.morphe.extension.youtube.innertube.ElementTexts.ViewModelHolder;
+import app.morphe.extension.youtube.innertube.ElementTexts.VideoWithContextData;
+import app.morphe.extension.youtube.learning.FeedVideoRules;
 import app.morphe.extension.youtube.learning.LocalLearningAccess;
 import app.morphe.extension.youtube.settings.Settings;
 import app.morphe.extension.youtube.shared.NavigationBar;
@@ -72,45 +74,35 @@ public final class LocalLearningFilter extends BufferPhraseFilter {
                 return null;
             }
 
-            final String layout;
             final String title;
             final String context;
-            int contentType = -1;
-            int collectionStack = -1;
-            boolean hasThumbnail = false;
             if (model.hasVideoWithContextModel()) {
-                layout = "classic";
-                collectionStack = model.getVideoWithContextModel().getData().getCollectionStack();
-                VideoData video = model.getVideoWithContextModel().getData().getVideoData();
+                // Classic layout.
+                VideoWithContextData data = model.getVideoWithContextModel().getData();
+                if (!FeedVideoRules.isVideoWithContext(data.getCollectionStack())) {
+                    return null; // Playlist or mix.
+                }
+                VideoData video = data.getVideoData();
                 VideoMetadata metadata = video.getMetadata();
                 LockupMetadataViewModel lockup = video.getLockupMetadata().getLockupMetadataViewModel();
                 title = metadata.getTitle().isEmpty() ? lockup.getTitle().getContent() : metadata.getTitle();
                 context = metadata.getByline() + ' ' + lockupText(lockup);
             } else if (model.hasCompactVideoMetadataModel()) {
-                layout = "compact";
+                // Videos below the player.
                 title = model.getCompactVideoMetadataModel().getMetadata().getTitle();
                 context = "";
             } else if (model.getYoutubeModel().getViewModel().hasLockupViewModel()) {
-                layout = "lockup";
-                ViewModelHolder viewModel = model.getYoutubeModel().getViewModel();
-                contentType = viewModel.getLockupViewModel().getContentType();
-                hasThumbnail = viewModel.getLockupViewModel().getContentImage().hasThumbnailViewModel();
-                LockupMetadataViewModel lockup = viewModel.getLockupViewModel().getMetadata()
-                        .getLockupMetadataViewModel();
+                // Card layout.
+                LockupViewModel lockupView = model.getYoutubeModel().getViewModel().getLockupViewModel();
+                if (!FeedVideoRules.isVideoLockup(lockupView.getContentType())) {
+                    return null; // Playlist, mix, channel or a type added by a newer YouTube.
+                }
+                LockupMetadataViewModel lockup = lockupView.getMetadata().getLockupMetadataViewModel();
                 title = lockup.getTitle().getContent();
                 context = lockupText(lockup);
             } else {
-                layout = "other";
-                title = "";
-                context = "";
+                return null; // Comments, posts, Shorts and other items are never hidden.
             }
-
-            // DIAGNOSTIC, temporary. Never merged.
-            final int diagType = contentType;
-            final int diagStack = collectionStack;
-            final boolean diagThumb = hasThumbnail;
-            Logger.printDebug(() -> "LLDIAG layout=" + layout + " type=" + diagType + " stack=" + diagStack
-                    + " thumb=" + diagThumb + " title=" + (title.length() > 40 ? title.substring(0, 40) : title));
 
             if (title.isEmpty()) {
                 return null;

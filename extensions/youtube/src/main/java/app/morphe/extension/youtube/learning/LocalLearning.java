@@ -199,29 +199,14 @@ public final class LocalLearning {
                 currentTimeBucket(),
                 System.currentTimeMillis()
             );
-            final int events = engine.getEventCount();
             final boolean hide = engine.shouldHide(
                 score,
                 Settings.LOCAL_LEARNING_STRICTNESS.get(),
                 Settings.LOCAL_LEARNING_MIN_VIDEOS.get()
             );
-            Logger.printDebug(
-                () ->
-                    "score=" +
-                    score +
-                    " hide=" +
-                    hide +
-                    " events=" +
-                    events +
-                    " min=" +
-                    Settings.LOCAL_LEARNING_MIN_VIDEOS.get() +
-                    " strict=" +
-                    Settings.LOCAL_LEARNING_STRICTNESS.get() +
-                    " title=" +
-                    title +
-                    " ctx=" +
-                    contextText
-            );
+            if (hide) {
+                Logger.printDebug(() -> "Hid video, score: " + score + " title: " + title);
+            }
             return hide;
         }
     }
