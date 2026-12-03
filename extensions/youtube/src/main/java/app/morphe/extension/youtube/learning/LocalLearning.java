@@ -156,7 +156,7 @@ public final class LocalLearning {
             engine.recordWatch(bucket, s.watchedMs, s.lengthMs);
             decisions.clear();
         }
-        Logger.printDebug(() -> "Learned signal " + signal + " from: " + s.title);
+        Logger.printDebug(() -> "Learned signal " + signal + " channel=[" + s.channel + "] from: " + s.title);
         scheduleSave();
     }
 
