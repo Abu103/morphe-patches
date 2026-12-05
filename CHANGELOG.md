@@ -1,3 +1,13 @@
+## [3.0.0](https://github.com/Abu103/morphe-patches/compare/v2.5.0...v3.0.0) (2026-12-05)
+
+### ⚠ BREAKING CHANGES
+
+* This fork releases on its own semantic-release line, separate from upstream.
+
+### chore
+
+* Establish independent fork version line ([a8f8ae3](https://github.com/Abu103/morphe-patches/commit/a8f8ae3fda8d97fea072e76fc501ac8e075b40b6))
+
 ## [2.5.0](https://github.com/Abu103/morphe-patches/compare/v2.4.0...v2.5.0) (2026-12-04)
 
 ### ✨ New Features
