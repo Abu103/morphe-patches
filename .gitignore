@@ -39,3 +39,6 @@ google-services.json
 
 # NPM modules
 node_modules/
+
+# Local patch bundle experiments
+*.mpp
