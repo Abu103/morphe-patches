@@ -1,3 +1,9 @@
+## [3.0.1](https://github.com/Abu103/morphe-patches/compare/v3.0.0...v3.0.1) (2026-12-05)
+
+### 🐛 Bug Fixes
+
+* **ci:** Skip auto pull request creation on forks ([be25953](https://github.com/Abu103/morphe-patches/commit/be25953c02117febd045df3e6ac112a395319eca))
+
 ## [3.0.0](https://github.com/Abu103/morphe-patches/compare/v2.5.0...v3.0.0) (2026-12-05)
 
 ### ⚠ BREAKING CHANGES

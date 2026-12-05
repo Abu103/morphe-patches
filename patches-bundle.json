@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-05T03:07:11",
-  "description": "## [3.0.0](https://github.com/Abu103/morphe-patches/compare/v2.5.0...v3.0.0) (2026-12-05)\n\n### ⚠ BREAKING CHANGES\n\n* This fork releases on its own semantic-release line, separate from upstream.\n\n### chore\n\n* Establish independent fork version line ([a8f8ae3](https://github.com/Abu103/morphe-patches/commit/a8f8ae3fda8d97fea072e76fc501ac8e075b40b6))",
-  "download_url": "https://github.com/Abu103/morphe-patches/releases/download/v3.0.0/patches-3.0.0.mpp",
+  "created_at": "2026-12-05T03:20:04",
+  "description": "## [3.0.1](https://github.com/Abu103/morphe-patches/compare/v3.0.0...v3.0.1) (2026-12-05)\n\n### 🐛 Bug Fixes\n\n* **ci:** Skip auto pull request creation on forks ([be25953](https://github.com/Abu103/morphe-patches/commit/be25953c02117febd045df3e6ac112a395319eca))",
+  "download_url": "https://github.com/Abu103/morphe-patches/releases/download/v3.0.1/patches-3.0.1.mpp",
   "signature_download_url": "",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "public_key": "tWRO3SMgxylbgs+jmEkiRwW0sZU99haR/e5NUN/glmo="
 }
