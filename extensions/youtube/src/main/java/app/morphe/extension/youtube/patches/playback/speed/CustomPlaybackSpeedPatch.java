@@ -227,6 +227,12 @@ public class CustomPlaybackSpeedPatch {
      */
     public static CharSequence onSeekEduOverlayLoaded(ContextInterface context, CharSequence original) {
         try {
+            // Throwaway log for issue #5959. Captured values are final locals.
+            final String loggedOriginal = String.valueOf(original);
+            final String loggedIdentifier = context.patch_getIdentifier();
+            final StringBuilder loggedPath = context.patch_getPathBuilder();
+            Logger.printDebug(() -> "seek edu: original=" + loggedOriginal
+                    + " identifier=" + loggedIdentifier + " path=" + loggedPath);
             if (!DISABLE_TAP_AND_HOLD_SPEED && TextUtils.equals(tapAndHoldEduText, original)) {
                 String identifier = context.patch_getIdentifier();
                 if (identifier != null && identifier.startsWith("seek_edu_overlay_v2.e")) {
