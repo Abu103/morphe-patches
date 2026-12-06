@@ -30,7 +30,9 @@ import android.view.WindowInsets;
 import java.util.ArrayList;
 import java.util.List;
 
+import app.morphe.extension.shared.Logger;
 import app.morphe.extension.youtube.patches.VideoInformation;
+import app.morphe.extension.youtube.shared.PlayerType;
 
 /**
  * Draws the speed pill, the lock target, the lock badge and the way out of a locked screen
@@ -83,6 +85,10 @@ final class HoldGestureOverlayView extends View {
     private float scale = 1;
     private boolean fullscreen;
     private float topInset;
+
+    // Throwaway fields for issue #5959 debugging.
+    private String lastBadgeDebug;
+    private float lastBadgeTopDebug;
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shadowFill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -155,6 +161,8 @@ final class HoldGestureOverlayView extends View {
     void setFullscreen(boolean fullscreen) {
         if (this.fullscreen != fullscreen) {
             this.fullscreen = fullscreen;
+            final boolean loggedFullscreen = fullscreen;
+            Logger.printDebug(() -> "badge fullscreen=" + loggedFullscreen);
             invalidate();
         }
     }
@@ -393,6 +401,15 @@ final class HoldGestureOverlayView extends View {
             bottom = Math.max(bottom, control.bottom);
         }
         shift[1] = bottom + dp(BADGE_CLEARANCE) - topMargin();
+        final int loggedControls = controls.size();
+        final float loggedRowTop = rowTop;
+        final float loggedRowBottom = rowBottom;
+        final float loggedBottom = bottom;
+        final float loggedShift = shift[1];
+        final String pushdownDebug = "controls=" + loggedControls + " rowTop=" + loggedRowTop
+                + " rowBottom=" + loggedRowBottom + " bottom=" + loggedBottom
+                + " shiftY=" + loggedShift;
+        Logger.printDebug(() -> "badge pushdown: " + pushdownDebug);
     }
 
     /**
@@ -475,6 +492,8 @@ final class HoldGestureOverlayView extends View {
         }
         if (topInset != inset) {
             topInset = inset;
+            final float loggedInset = topInset;
+            Logger.printDebug(() -> "badge topInset=" + loggedInset);
             invalidate();
         }
     }
@@ -681,6 +700,26 @@ final class HoldGestureOverlayView extends View {
         final float height = dp(BADGE_HEIGHT);
         final float centerX = getWidth() / 2f + badgeShiftX.value();
         final float top = topMargin() + badgeShiftY.value() - (1 - clamp01(alpha * 2)) * dp(6);
+
+        // Throwaway change-only logging for issue #5959. Every captured value is a final local.
+        final float loggedInset = topInset;
+        final boolean loggedFullscreen = fullscreen;
+        final float loggedShiftY = badgeShiftY.value();
+        final float loggedFade = (1 - clamp01(alpha * 2)) * dp(6);
+        final int loggedWidth = getWidth();
+        final int loggedHeight = getHeight();
+        final PlayerType loggedPlayerType = PlayerType.getCurrent();
+        final String badgeDebug = "topInset=" + loggedInset + " fullscreen=" + loggedFullscreen
+                + " topMargin=" + topMargin() + " shiftY=" + loggedShiftY
+                + " fade=" + loggedFade + " top=" + top
+                + " size=" + loggedWidth + "x" + loggedHeight
+                + " playerType=" + loggedPlayerType;
+        if (!badgeDebug.equals(lastBadgeDebug) || Math.abs(top - lastBadgeTopDebug) > 0.5f) {
+            lastBadgeDebug = badgeDebug;
+            lastBadgeTopDebug = top;
+            Logger.printDebug(() -> "badge pos: " + badgeDebug);
+        }
+
         final float centerY = top + height / 2;
 
         badgeBounds.set(centerX - width / 2, top, centerX + width / 2, top + height);
