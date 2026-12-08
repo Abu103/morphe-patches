@@ -10,6 +10,25 @@ on:
       - dev
 
 jobs:
+  probe:
+    name: Probe SimpMusic
+    runs-on: ubuntu-latest
+    steps:
+      - name: Query the SimpMusic Lyrics API from the runner
+        run: |
+          for id in SdXLV05R3Lw sxVYkUVtih4; do
+            echo "== GET /v1/$id =="
+            curl -sS -m 40 -H 'User-Agent: SimpMusicLyrics/1.0' -H 'Accept: application/json' \
+              "https://api-lyrics.simpmusic.org/v1/$id" -o "/tmp/$id.json" || true
+            head -c 300 "/tmp/$id.json"; echo
+            jq -c '{success, error, n: (.data|length), entries: [.data[]? | {videoId, songTitle, artistName, vote, durationSeconds, rich: (.richSyncLyrics!=null), synced: (.syncedLyrics!=null), plain: (.plainLyric!=null)}]}' "/tmp/$id.json" 2>/dev/null || true
+          done
+          echo "== GET /v1/search?q=Bul Beni Emre Aydin =="
+          curl -sS -m 40 -H 'User-Agent: SimpMusicLyrics/1.0' -H 'Accept: application/json' \
+            'https://api-lyrics.simpmusic.org/v1/search?q=Bul%20Beni%20Emre%20Aydin&limit=10' -o /tmp/search.json || true
+          head -c 300 /tmp/search.json; echo
+          jq -c '{success, n: (.data|length), entries: [.data[]? | {videoId, songTitle, artistName, durationSeconds}]}' /tmp/search.json 2>/dev/null || true
+
   release:
     name: Build
     permissions:
