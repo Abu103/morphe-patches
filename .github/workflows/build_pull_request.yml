@@ -37,6 +37,18 @@ jobs:
             head -c 220 /tmp/search.json; echo
             jq -c '{success, n: (.data|length), entries: [.data[]? | {videoId, songTitle, artistName, durationSeconds}]}' /tmp/search.json 2>/dev/null || true
           done
+          echo "== music.youtube.com search: Bul Beni Emre Aydin =="
+          curl -sS -m 40 'https://music.youtube.com/youtubei/v1/search?prettyPrint=false' \
+            -H 'Content-Type: application/json' -H 'User-Agent: Mozilla/5.0' \
+            --data '{"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"1.20241127.01.00","hl":"en","gl":"US"}},"query":"Bul Beni Emre Aydin"}' -o /tmp/ytm.json || true
+          head -c 160 /tmp/ytm.json; echo
+          ids=$(jq -r '..|.videoId? // empty' /tmp/ytm.json 2>/dev/null | sort -u | head -12)
+          echo "candidate ids: $ids"
+          for id in $ids; do
+            curl -sS -m 30 -H 'User-Agent: SimpMusicLyrics/1.0' -H 'Accept: application/json' \
+              "https://api-lyrics.simpmusic.org/v1/$id" -o /tmp/e.json || true
+            jq -c --arg id "$id" '{id:$id, success, reason:(.error.reason // null), entries:[.data[]? | {videoId, songTitle, artistName, durationSeconds}]}' /tmp/e.json 2>/dev/null || echo "{\"id\":\"$id\",\"unparsed\":true}"
+          done
 
   release:
     name: Build
