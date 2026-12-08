@@ -23,11 +23,20 @@ jobs:
             head -c 300 "/tmp/$id.json"; echo
             jq -c '{success, error, n: (.data|length), entries: [.data[]? | {videoId, songTitle, artistName, vote, durationSeconds, rich: (.richSyncLyrics!=null), synced: (.syncedLyrics!=null), plain: (.plainLyric!=null)}]}' "/tmp/$id.json" 2>/dev/null || true
           done
-          echo "== GET /v1/search?q=Bul Beni Emre Aydin =="
-          curl -sS -m 40 -H 'User-Agent: SimpMusicLyrics/1.0' -H 'Accept: application/json' \
-            'https://api-lyrics.simpmusic.org/v1/search?q=Bul%20Beni%20Emre%20Aydin&limit=10' -o /tmp/search.json || true
-          head -c 300 /tmp/search.json; echo
-          jq -c '{success, n: (.data|length), entries: [.data[]? | {videoId, songTitle, artistName, durationSeconds}]}' /tmp/search.json 2>/dev/null || true
+          for q in 'Bul%20Beni' 'Emre%20Ayd%C4%B1n' 'Bul%20Beni%20Emre%20Ayd%C4%B1n' 'Bul%20Beni%20Ezhel'; do
+            echo "== GET /v1/search?q=$q =="
+            curl -sS -m 40 -H 'User-Agent: SimpMusicLyrics/1.0' -H 'Accept: application/json' \
+              "https://api-lyrics.simpmusic.org/v1/search?q=$q&limit=20" -o /tmp/search.json || true
+            head -c 220 /tmp/search.json; echo
+            jq -c '{success, n: (.data|length), entries: [.data[]? | {videoId, songTitle, artistName, durationSeconds}]}' /tmp/search.json 2>/dev/null || true
+          done
+          for path in 'search/title?title=Bul%20Beni' 'search/title?q=Bul%20Beni' 'search/artist?artist=Emre%20Ayd%C4%B1n' 'search/artist?q=Emre%20Ayd%C4%B1n'; do
+            echo "== GET /v1/$path =="
+            curl -sS -m 40 -H 'User-Agent: SimpMusicLyrics/1.0' -H 'Accept: application/json' \
+              "https://api-lyrics.simpmusic.org/v1/$path&limit=20" -o /tmp/search.json || true
+            head -c 220 /tmp/search.json; echo
+            jq -c '{success, n: (.data|length), entries: [.data[]? | {videoId, songTitle, artistName, durationSeconds}]}' /tmp/search.json 2>/dev/null || true
+          done
 
   release:
     name: Build
