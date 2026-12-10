@@ -35,6 +35,8 @@ public final class HidePlayerOverlayButtonsPatch {
 
     public static final int FULLSCREEN_HIDDEN_Y_OFFSET = 100000;
 
+    private static final float COLLAPSE_BUTTON_ENLARGED_SCALE = 1.5f;
+
     private static final boolean HIDE_AUTOPLAY_BUTTON_ENABLED = Settings.HIDE_AUTOPLAY_BUTTON.get();
     private static final Boolean HIDE_FULLSCREEN_BUTTON_ENABLED = Settings.HIDE_FULLSCREEN_BUTTON.get();
 
@@ -125,6 +127,23 @@ public final class HidePlayerOverlayButtonsPatch {
         if (layoutParams instanceof RelativeLayout.LayoutParams) {
             RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(0, 0);
             imageView.setLayoutParams(lp);
+        } else {
+            Logger.printDebug(() -> "Unknown collapse button layout params: " + layoutParams);
+        }
+    }
+
+    /**
+     * Injection point.
+     */
+    public static void enlargeCollapseButton(ImageView imageView) {
+        if (!Settings.ENLARGE_COLLAPSE_BUTTON.get()) return;
+
+        var layoutParams = imageView.getLayoutParams();
+        if (layoutParams instanceof ViewGroup.MarginLayoutParams params
+                && params.width > 0 && params.height > 0) {
+            params.width = Math.round(params.width * COLLAPSE_BUTTON_ENLARGED_SCALE);
+            params.height = Math.round(params.height * COLLAPSE_BUTTON_ENLARGED_SCALE);
+            imageView.setLayoutParams(params);
         } else {
             Logger.printDebug(() -> "Unknown collapse button layout params: " + layoutParams);
         }
