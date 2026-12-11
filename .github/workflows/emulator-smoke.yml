@@ -3,9 +3,16 @@ name: Emulator smoke
 # Manual-only: boots an Android 33 emulator on a free GitHub runner and uploads
 # a screenshot + device info as artifacts. Proves the no-card emulator path for
 # scripted capture runs (3051/5388/5682) without a physical phone.
+# Push-triggered on this branch because workflow_dispatch needs the file on the
+# default branch; keep it off the patch branches themselves.
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - wip/emulator
+    paths:
+      - .github/workflows/emulator-smoke.yml
 
 jobs:
   smoke:
