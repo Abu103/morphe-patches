@@ -1,0 +1,54 @@
+name: Emulator smoke
+
+# Manual-only: boots an Android 33 emulator on a free GitHub runner and uploads
+# a screenshot + device info as artifacts. Proves the no-card emulator path for
+# scripted capture runs (3051/5388/5682) without a physical phone.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    name: Boot emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools emulator system-images;android-33;google_apis;x86_64
+
+      - name: Create AVD
+        run: |
+          echo "y" | avdmanager create avd -n test33 -k "system-images;android-33;google_apis;x86_64" -d pixel_4
+
+      - name: Boot emulator
+        run: |
+          nohup emulator -avd test33 -no-window -no-audio -gpu swiftshader_indirect -no-snapshot-save -wipe-data > /tmp/emulator.log 2>&1 &
+          adb wait-for-device
+          end=$((SECONDS+600))
+          while [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != "1" ] && [ $SECONDS -lt $end ]; do
+            sleep 10
+          done
+          adb shell getprop sys.boot_completed
+
+      - name: Device info and screenshot
+        run: |
+          {
+            adb shell getprop ro.product.model
+            adb shell getprop ro.build.version.release
+            adb shell getprop ro.build.version.sdk
+            adb shell wm size
+            adb shell wm density
+          } > smoke-info.txt
+          adb exec-out screencap -p > smoke.png
+          cat smoke-info.txt
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: emulator-smoke
+          path: |
+            smoke.png
+            smoke-info.txt
+            /tmp/emulator.log
