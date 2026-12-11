@@ -173,13 +173,23 @@ public final class HidePlayerOverlayButtonsPatch {
      * Injection point.
      */
     public static void setTitleAnchorStartMargin(View titleAnchorView) {
-        if (!Settings.HIDE_COLLAPSE_BUTTON.get()) return;
-
         var layoutParams = titleAnchorView.getLayoutParams();
-        if (layoutParams instanceof RelativeLayout.LayoutParams relativeParams) {
-            relativeParams.setMarginStart(0);
-        } else {
+        if (!(layoutParams instanceof RelativeLayout.LayoutParams relativeParams)) {
             Logger.printDebug(() -> "Unknown title anchor layout params: " + layoutParams);
+            return;
+        }
+
+        if (Settings.HIDE_COLLAPSE_BUTTON.get()) {
+            relativeParams.setMarginStart(0);
+            return;
+        }
+
+        final int percentage = ENLARGE_COLLAPSE_BUTTON_PERCENTAGE;
+        if (percentage != 100) {
+            // Grow the title offset with the collapse button so the title keeps
+            // the same clearance instead of being overlapped at large sizes.
+            relativeParams.setMarginStart(
+                    Math.round(relativeParams.getMarginStart() * percentage / 100f));
         }
     }
 
