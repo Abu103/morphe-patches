@@ -20,6 +20,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
+      - name: Cache Android SDK
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk
+          key: sdk-33-${{ runner.os }}-${{ hashFiles('.github/workflows/emulator-smoke.yml') }}
+          restore-keys: |
+            sdk-33-${{ runner.os }}-
+
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -38,6 +46,7 @@ jobs:
 
       - name: Boot emulator
         run: |
+          export PATH="$ANDROID_HOME/emulator:$PATH"
           nohup emulator -avd test33 -no-window -no-audio -gpu swiftshader_indirect -no-snapshot-save -wipe-data > /tmp/emulator.log 2>&1 &
           end=$((SECONDS+300))
           booted=""
