@@ -169,7 +169,7 @@ public final class SimpMusicProvider implements LyricsProvider {
         if (videoId.isEmpty()) {
             return null;
         }
-        return FetchResult.of(fetchByVideoId(videoId));
+        return FetchResult.of(fetchByVideoId(videoId, track));
     }
 
     @Override
@@ -182,7 +182,7 @@ public final class SimpMusicProvider implements LyricsProvider {
         List<LyricsRequests.VotedLyrics> found = new ArrayList<>();
         for (int i = 0; i < data.length(); i++) {
             JSONObject entry = data.optJSONObject(i);
-            if (entry == null) {
+            if (entry == null || !entryMatchesTrack(entry, track)) {
                 continue;
             }
             Lyrics lyrics = parseEntry(entry, videoId);
@@ -334,8 +334,32 @@ public final class SimpMusicProvider implements LyricsProvider {
 
     @Nullable
     private Lyrics fetchByVideoId(String videoId) {
+        return fetchByVideoId(videoId, null);
+    }
+
+    @Nullable
+    private Lyrics fetchByVideoId(String videoId, @Nullable TrackInfo track) {
         final JSONArray data = fetchEntries(videoId);
-        return data == null ? null : pickBestEntry(data, videoId);
+        return data == null ? null : pickBestEntry(data, videoId, track);
+    }
+
+    /**
+     * Entries bound to a video id can carry another song (same title, different artist).
+     * When an entry has metadata, reject it if its title or artist mismatches the playing
+     * track, so the next provider can supply the right lyrics instead.
+     */
+    private static boolean entryMatchesTrack(JSONObject entry, TrackInfo track) {
+        final String title = LyricsRequests.optString(entry, "songTitle");
+        final String artist = LyricsRequests.optString(entry, "artistName");
+        if (title == null || title.isEmpty() || artist == null || artist.isEmpty()) {
+            return true;
+        }
+        final LyricsRequests.MatchVerdict verdict = LyricsRequests.evaluate(title, artist,
+                entry.optLong("durationSeconds", 0), track);
+        return verdict.artist() != LyricsRequests.Evidence.MISMATCH
+                && verdict.title() != LyricsRequests.Evidence.MISMATCH
+                && verdict.title() != LyricsRequests.Evidence.NONE
+                && verdict.title() != LyricsRequests.Evidence.MISSING;
     }
 
     /** Every lyric the API has for the video, or null when it has none. */
@@ -374,12 +398,12 @@ public final class SimpMusicProvider implements LyricsProvider {
     }
 
     @Nullable
-    private Lyrics pickBestEntry(JSONArray data, String videoId) {
+    private Lyrics pickBestEntry(JSONArray data, String videoId, @Nullable TrackInfo track) {
         Lyrics best = null;
         int bestVote = Integer.MIN_VALUE;
         for (int i = 0; i < data.length(); i++) {
             JSONObject entry = data.optJSONObject(i);
-            if (entry == null) {
+            if (entry == null || (track != null && !entryMatchesTrack(entry, track))) {
                 continue;
             }
             final int vote = entry.optInt("vote", 0);
