@@ -15,6 +15,7 @@ import org.json.JSONObject;
 
 import java.io.IOException;
 import java.net.HttpURLConnection;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -348,18 +349,33 @@ public final class SimpMusicProvider implements LyricsProvider {
      * When an entry has metadata, reject it if its title or artist mismatches the playing
      * track, so the next provider can supply the right lyrics instead.
      */
-    private static boolean entryMatchesTrack(JSONObject entry, TrackInfo track) {
+    static boolean entryMatchesTrack(JSONObject entry, TrackInfo track) {
         final String title = LyricsRequests.optString(entry, "songTitle");
         final String artist = LyricsRequests.optString(entry, "artistName");
-        if (title == null || title.isEmpty() || artist == null || artist.isEmpty()) {
+        if (track == null || title == null || title.isEmpty() || artist == null || artist.isEmpty()) {
             return true;
         }
-        final LyricsRequests.MatchVerdict verdict = LyricsRequests.evaluate(title, artist,
-                entry.optLong("durationSeconds", 0), track);
+        // Entries often spell artists without diacritics (e.g. "Emre Aydin" for
+        // "Emre Aydın"); fold both sides so transliteration is not a mismatch.
+        final TrackInfo foldedTrack = new TrackInfo(
+                foldDiacritics(track.title()), foldDiacritics(track.artist()),
+                track.album(), track.durationSeconds());
+        final LyricsRequests.MatchVerdict verdict = new LyricsRequests.PreparedTrack(foldedTrack)
+                .evaluate(foldDiacritics(title), foldDiacritics(artist),
+                        entry.optLong("durationSeconds", 0), null);
         return verdict.artist() != LyricsRequests.Evidence.MISMATCH
-                && verdict.title() != LyricsRequests.Evidence.MISMATCH
                 && verdict.title() != LyricsRequests.Evidence.NONE
                 && verdict.title() != LyricsRequests.Evidence.MISSING;
+    }
+
+    private static String foldDiacritics(@Nullable String s) {
+        if (s == null) {
+            return null;
+        }
+        return Normalizer.normalize(s, Normalizer.Form.NFD)
+                .replaceAll("\\p{Mn}+", "")
+                .replace('ı', 'i')
+                .replace("ß", "ss");
     }
 
     /** Every lyric the API has for the video, or null when it has none. */
