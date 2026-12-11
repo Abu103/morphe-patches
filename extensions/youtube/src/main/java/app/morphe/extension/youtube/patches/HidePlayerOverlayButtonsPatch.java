@@ -145,8 +145,13 @@ public final class HidePlayerOverlayButtonsPatch {
                 && params.width > 0 && params.height > 0) {
             params.width = Math.round(params.width * percentage / 100f);
             params.height = Math.round(params.height * percentage / 100f);
-            // Let the icon scale with the enlarged view instead of staying at its intrinsic size.
-            imageView.setPadding(0, 0, 0, 0);
+            // Scale the existing padding by the same factor so the icon grows with the view
+            // instead of suddenly filling it (zeroing the padding over-scales the icon).
+            imageView.setPadding(
+                    Math.round(imageView.getPaddingLeft() * percentage / 100f),
+                    Math.round(imageView.getPaddingTop() * percentage / 100f),
+                    Math.round(imageView.getPaddingRight() * percentage / 100f),
+                    Math.round(imageView.getPaddingBottom() * percentage / 100f));
             imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
             imageView.setLayoutParams(params);
         } else {
