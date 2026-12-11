@@ -883,7 +883,7 @@ public class Settings extends SharedYouTubeSettings {
     public static final BooleanSetting HIDE_CAPTIONS_BUTTON = new BooleanSetting("morphe_hide_captions_button", FALSE);
     public static final BooleanSetting HIDE_CAST_BUTTON = new BooleanSetting("morphe_hide_cast_button", FALSE, true);
     public static final BooleanSetting HIDE_COLLAPSE_BUTTON = new BooleanSetting("morphe_hide_collapse_button", FALSE, true);
-    public static final BooleanSetting ENLARGE_COLLAPSE_BUTTON = new BooleanSetting("morphe_enlarge_collapse_button", FALSE, true);
+    public static final IntegerSetting ENLARGE_COLLAPSE_BUTTON_PERCENTAGE = new IntegerSetting("morphe_enlarge_collapse_button_percentage", 150, true);
     public static final BooleanSetting HIDE_FULLSCREEN_BUTTON = new BooleanSetting("morphe_hide_fullscreen_button", FALSE, true);
     public static final BooleanSetting HIDE_PLAYER_CONTROL_BUTTONS_BACKGROUND = new BooleanSetting("morphe_hide_player_control_buttons_background", FALSE, true);
     public static final IntegerSetting PLAYER_CONTROL_BUTTONS_BACKGROUND_OPACITY = new IntegerSetting("morphe_player_control_buttons_background_opacity", 30, true, parentNot(HIDE_PLAYER_CONTROL_BUTTONS_BACKGROUND));
@@ -1887,6 +1887,8 @@ public class Settings extends SharedYouTubeSettings {
                 0, 100, 1, "%"));
         SeekBarPreference.register(new SeekBarConfig(PLAYER_CONTROL_BUTTONS_BACKGROUND_OPACITY,
                 0, 100, 1, "%"));
+        SeekBarPreference.register(new SeekBarConfig(ENLARGE_COLLAPSE_BUTTON_PERCENTAGE,
+                100, 300, 5, "%"));
         SeekBarPreference.register(new SeekBarConfig(SWIPE_VOLUME_DISTANCE,
                 1, 50, 1, ""));
         SeekBarPreference.register(new SeekBarConfig(SWIPE_BRIGHTNESS_SENSITIVITY,

@@ -35,7 +35,8 @@ public final class HidePlayerOverlayButtonsPatch {
 
     public static final int FULLSCREEN_HIDDEN_Y_OFFSET = 100000;
 
-    private static final float COLLAPSE_BUTTON_ENLARGED_SCALE = 1.5f;
+    private static final int ENLARGE_COLLAPSE_BUTTON_PERCENTAGE =
+            SeekBarPreference.clampToRange(Settings.ENLARGE_COLLAPSE_BUTTON_PERCENTAGE);
 
     private static final boolean HIDE_AUTOPLAY_BUTTON_ENABLED = Settings.HIDE_AUTOPLAY_BUTTON.get();
     private static final Boolean HIDE_FULLSCREEN_BUTTON_ENABLED = Settings.HIDE_FULLSCREEN_BUTTON.get();
@@ -136,13 +137,17 @@ public final class HidePlayerOverlayButtonsPatch {
      * Injection point.
      */
     public static void enlargeCollapseButton(ImageView imageView) {
-        if (!Settings.ENLARGE_COLLAPSE_BUTTON.get()) return;
+        final int percentage = ENLARGE_COLLAPSE_BUTTON_PERCENTAGE;
+        if (percentage == 100) return;
 
         var layoutParams = imageView.getLayoutParams();
         if (layoutParams instanceof ViewGroup.MarginLayoutParams params
                 && params.width > 0 && params.height > 0) {
-            params.width = Math.round(params.width * COLLAPSE_BUTTON_ENLARGED_SCALE);
-            params.height = Math.round(params.height * COLLAPSE_BUTTON_ENLARGED_SCALE);
+            params.width = Math.round(params.width * percentage / 100f);
+            params.height = Math.round(params.height * percentage / 100f);
+            // Let the icon scale with the enlarged view instead of staying at its intrinsic size.
+            imageView.setPadding(0, 0, 0, 0);
+            imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
             imageView.setLayoutParams(params);
         } else {
             Logger.printDebug(() -> "Unknown collapse button layout params: " + layoutParams);

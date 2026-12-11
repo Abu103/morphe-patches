@@ -765,7 +765,8 @@ To access Settings, enable the Settings button via Navigation → Toolbar → Sh
     <!-- This button does not display any text, but 'Captions' should match the language used in 'morphe_hide_player_flyout_captions_title'. -->
     <string name="morphe_hide_captions_button_title">Hide Captions button</string>
     <string name="morphe_hide_collapse_button_title">Hide Collapse button</string>
-    <string name="morphe_enlarge_collapse_button_title">Enlarge Collapse button</string>
+    <string name="morphe_enlarge_collapse_button_percentage_title">Enlarge Collapse button</string>
+    <string name="morphe_enlarge_collapse_button_percentage_summary">Collapse button size as a percentage of the original size (100 is the original size)</string>
     <string name="morphe_hide_fullscreen_button_title">Hide Fullscreen button</string>
     <string name="morphe_hide_player_control_buttons_background_title">Hide player controls background</string>
     <string name="morphe_hide_player_control_buttons_background_summary">Hides the dark shading surrounding the video player controls</string>
