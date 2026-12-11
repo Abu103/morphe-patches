@@ -9,6 +9,7 @@ package app.morphe.extension.youtube.patches;
 
 import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.DrawableWrapper;
 import android.graphics.drawable.GradientDrawable;
@@ -145,14 +146,14 @@ public final class HidePlayerOverlayButtonsPatch {
                 && params.width > 0 && params.height > 0) {
             params.width = Math.round(params.width * percentage / 100f);
             params.height = Math.round(params.height * percentage / 100f);
-            // Scale the existing padding by the same factor so the icon grows with the view
-            // instead of suddenly filling it (zeroing the padding over-scales the icon).
-            imageView.setPadding(
-                    Math.round(imageView.getPaddingLeft() * percentage / 100f),
-                    Math.round(imageView.getPaddingTop() * percentage / 100f),
-                    Math.round(imageView.getPaddingRight() * percentage / 100f),
-                    Math.round(imageView.getPaddingBottom() * percentage / 100f));
-            imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            // Scale the drawable from its stock size by the same factor. Padding scaling cannot
+            // do this here: the stock padding is already 0. The view is not laid out yet at this
+            // hook, so pivot on the scaled layout params.
+            final float scale = percentage / 100f;
+            final Matrix matrix = new Matrix();
+            matrix.setScale(scale, scale, params.width / 2f, params.height / 2f);
+            imageView.setScaleType(ImageView.ScaleType.MATRIX);
+            imageView.setImageMatrix(matrix);
             imageView.setLayoutParams(params);
         } else {
             Logger.printDebug(() -> "Unknown collapse button layout params: " + layoutParams);
