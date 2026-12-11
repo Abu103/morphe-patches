@@ -9,6 +9,7 @@ package app.morphe.extension.youtube.patches;
 
 import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.DrawableWrapper;
 import android.graphics.drawable.GradientDrawable;
@@ -143,16 +144,25 @@ public final class HidePlayerOverlayButtonsPatch {
         var layoutParams = imageView.getLayoutParams();
         if (layoutParams instanceof ViewGroup.MarginLayoutParams params
                 && params.width > 0 && params.height > 0) {
-            params.width = Math.round(params.width * percentage / 100f);
-            params.height = Math.round(params.height * percentage / 100f);
-            // Scale the existing padding by the same factor so the icon grows with the view
-            // instead of suddenly filling it (zeroing the padding over-scales the icon).
-            imageView.setPadding(
-                    Math.round(imageView.getPaddingLeft() * percentage / 100f),
-                    Math.round(imageView.getPaddingTop() * percentage / 100f),
-                    Math.round(imageView.getPaddingRight() * percentage / 100f),
-                    Math.round(imageView.getPaddingBottom() * percentage / 100f));
-            imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            final int origWidth = params.width;
+            final int origHeight = params.height;
+            params.width = Math.round(origWidth * percentage / 100f);
+            params.height = Math.round(origHeight * percentage / 100f);
+            // Scale the drawable from its stock size by the same factor and centre it in the
+            // scaled view. The stock padding is already 0, so padding cannot size the icon;
+            // FIT_CENTER instead fills the view and over-scales it (measured 1.87x at 150%).
+            final float scale = percentage / 100f;
+            final Drawable drawable = imageView.getDrawable();
+            final float drawableCentreX = drawable != null && drawable.getIntrinsicWidth() > 0
+                    ? drawable.getIntrinsicWidth() / 2f : origWidth / 2f;
+            final float drawableCentreY = drawable != null && drawable.getIntrinsicHeight() > 0
+                    ? drawable.getIntrinsicHeight() / 2f : origHeight / 2f;
+            final Matrix matrix = new Matrix();
+            matrix.setScale(scale, scale);
+            matrix.postTranslate(params.width / 2f - scale * drawableCentreX,
+                    params.height / 2f - scale * drawableCentreY);
+            imageView.setScaleType(ImageView.ScaleType.MATRIX);
+            imageView.setImageMatrix(matrix);
             imageView.setLayoutParams(params);
         } else {
             Logger.printDebug(() -> "Unknown collapse button layout params: " + layoutParams);
