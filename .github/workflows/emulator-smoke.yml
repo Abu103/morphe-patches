@@ -29,14 +29,30 @@ jobs:
         run: |
           echo "y" | avdmanager create avd -n test33 -k "system-images;android-33;google_apis;x86_64" -d pixel_4
 
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --action=change
+          ls -l /dev/kvm
+
       - name: Boot emulator
         run: |
           nohup emulator -avd test33 -no-window -no-audio -gpu swiftshader_indirect -no-snapshot-save -wipe-data > /tmp/emulator.log 2>&1 &
-          adb wait-for-device
-          end=$((SECONDS+600))
-          while [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != "1" ] && [ $SECONDS -lt $end ]; do
+          end=$((SECONDS+300))
+          booted=""
+          while [ $SECONDS -lt $end ]; do
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+              booted=1
+              break
+            fi
             sleep 10
           done
+          if [ -z "$booted" ]; then
+            echo "Emulator did not finish booting within 300s"
+            tail -100 /tmp/emulator.log
+            exit 1
+          fi
           adb shell getprop sys.boot_completed
 
       - name: Device info and screenshot
