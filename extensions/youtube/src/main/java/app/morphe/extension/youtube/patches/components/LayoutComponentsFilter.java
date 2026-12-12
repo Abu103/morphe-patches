@@ -426,6 +426,7 @@ public final class LayoutComponentsFilter extends Filter {
     private final ByteArrayFilterGroup communityPostsShelfBuffer;
     // TEMP PROBE #6306 - remove before PR
     private final StringFilterGroup probe6306Group;
+    private static int probe6306Count;
     private final StringFilterGroup compactChannel;
     private final StringFilterGroup compactChannelBarInner;
     private final StringFilterGroup compactChannelBarInnerButton;
@@ -1222,7 +1223,7 @@ public final class LayoutComponentsFilter extends Filter {
                     || pathString.contains("communit")
                     || texts.contains("Create a post")
                     || texts.contains("Communities you may like");
-            if (interesting) {
+            if (interesting || probe6306Count++ < 50) {
                 Log.i("PROBE6306", "path=" + pathString + " texts=" + texts);
             }
             return false;
