@@ -423,6 +423,8 @@ public final class LayoutComponentsFilter extends Filter {
     private final ByteArrayFilterGroup communityPostsNewBuffer;
     private final StringFilterGroup communityPostsShelf;
     private final ByteArrayFilterGroup communityPostsShelfBuffer;
+    // TEMP PROBE #6306 - remove before PR
+    private final StringFilterGroup probe6306Group;
     private final StringFilterGroup compactChannel;
     private final StringFilterGroup compactChannelBarInner;
     private final StringFilterGroup compactChannelBarInnerButton;
@@ -718,6 +720,12 @@ public final class LayoutComponentsFilter extends Filter {
                 "post_base_wrapper_slim.e"
         );
 
+        // TEMP PROBE #6306 - remove before PR
+        probe6306Group = new StringFilterGroup(
+                null,
+                "|"
+        );
+
         final var compactBanner = new StringFilterGroup(
                 Settings.HIDE_COMPACT_BANNER,
                 "compact_banner"
@@ -978,6 +986,7 @@ public final class LayoutComponentsFilter extends Filter {
                 communityPosts,
                 communityPostsNew,
                 communityPostsShelf,
+                probe6306Group,
                 compactBanner,
                 compactChannel,
                 compactChannelBar,
@@ -1204,6 +1213,20 @@ public final class LayoutComponentsFilter extends Filter {
                               StringFilterGroup matchedGroup,
                               FilterContentType contentType,
                               int contentIndex) {
+        // TEMP PROBE #6306 - remove before PR
+        if (matchedGroup == probe6306Group) {
+            String pathString = path.toString();
+            boolean interesting = pathString.contains("post")
+                    || pathString.contains("communit")
+                    || asciiStrings.getStrings().stream().anyMatch(s -> s.contains("Create a post")
+                            || s.contains("Communities you may like"));
+            if (interesting) {
+                Logger.printDebug(() -> "PROBE6306 path=" + pathString
+                        + " texts=" + asciiStrings.getStrings());
+            }
+            return false;
+        }
+
         if (matchedGroup == exploreTopicsShelf) {
             return NavigationButton.getSelectedNavigationButton(contextInterface) != NavigationButton.LIBRARY;
         }
