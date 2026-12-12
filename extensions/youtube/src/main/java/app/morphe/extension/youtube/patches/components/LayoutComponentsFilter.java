@@ -986,7 +986,6 @@ public final class LayoutComponentsFilter extends Filter {
                 communityPosts,
                 communityPostsNew,
                 communityPostsShelf,
-                probe6306Group,
                 compactBanner,
                 compactChannel,
                 compactChannelBar,
@@ -1019,7 +1018,8 @@ public final class LayoutComponentsFilter extends Filter {
                 videoSubtitleBadge,
                 videoThumbnail,
                 videoTitle,
-                webLinkPanel
+                webLinkPanel,
+                probe6306Group
         );
     }
 
@@ -1216,10 +1216,11 @@ public final class LayoutComponentsFilter extends Filter {
         // TEMP PROBE #6306 - remove before PR
         if (matchedGroup == probe6306Group) {
             String pathString = path.toString();
+            String texts = asciiStrings.getStrings();
             boolean interesting = pathString.contains("post")
                     || pathString.contains("communit")
-                    || asciiStrings.getStrings().stream().anyMatch(s -> s.contains("Create a post")
-                            || s.contains("Communities you may like"));
+                    || texts.contains("Create a post")
+                    || texts.contains("Communities you may like");
             if (interesting) {
                 Logger.printDebug(() -> "PROBE6306 path=" + pathString
                         + " texts=" + asciiStrings.getStrings());
