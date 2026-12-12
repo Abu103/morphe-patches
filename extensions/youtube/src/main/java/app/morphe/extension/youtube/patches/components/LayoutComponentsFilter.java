@@ -17,6 +17,7 @@ import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.style.ImageSpan;
+import android.util.Log;
 import android.view.Menu;
 import android.view.View;
 import android.view.ViewGroup;
@@ -1222,8 +1223,7 @@ public final class LayoutComponentsFilter extends Filter {
                     || texts.contains("Create a post")
                     || texts.contains("Communities you may like");
             if (interesting) {
-                Logger.printDebug(() -> "PROBE6306 path=" + pathString
-                        + " texts=" + asciiStrings.getStrings());
+                Log.i("PROBE6306", "path=" + pathString + " texts=" + texts);
             }
             return false;
         }
