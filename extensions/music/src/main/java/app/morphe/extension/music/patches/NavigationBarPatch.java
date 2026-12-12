@@ -34,6 +34,7 @@ import androidx.annotation.Nullable;
 
 import com.google.protobuf.MessageLite;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -49,6 +50,17 @@ import app.morphe.extension.shared.innertube.IconOuterClass.YTIconType;
 public class NavigationBarPatch {
     private static String lastYTNavigationEnumName = "";
 
+    /**
+     * The navigation bar Settings button view. The glass navigation bar shows it even if the other
+     * buttons do not all fit, when the Library button is hidden.
+     */
+    private static volatile WeakReference<View> settingsButtonRef = new WeakReference<>(null);
+
+    @Nullable
+    static View getSettingsButtonView() {
+        return settingsButtonRef.get();
+    }
+
     public static void setLastAppNavigationEnum(@Nullable Enum<?> ytNavigationEnumName) {
         if (ytNavigationEnumName != null) {
             lastYTNavigationEnumName = ytNavigationEnumName.name();
@@ -61,7 +73,7 @@ public class NavigationBarPatch {
 
     public static void hideNavigationButton(View view) {
         // Hide entire navigation bar.
-        if (Settings.HIDE_NAVIGATION_BAR.get() && view.getParent() != null) {
+        if (Settings.HIDE_NAVIGATION_BAR.get() && Settings.SHOW_TOOLBAR_SETTINGS_BUTTON.get() && view.getParent() != null) {
             Utils.hideViewUnderCondition(true, (View) view.getParent());
             return;
         }
@@ -159,6 +171,8 @@ public class NavigationBarPatch {
             return;
         }
 
+        settingsButtonRef = new WeakReference<>(view);
+
         try {
             GestureDetector detector = new GestureDetector(view.getContext(), new GestureDetector.SimpleOnGestureListener() {
                 @Override
@@ -238,6 +252,8 @@ public class NavigationBarPatch {
                         "TAB_BOOKMARK" // YouTube Music 8.24+
                 ),
                 Settings.HIDE_NAVIGATION_BAR_LIBRARY_BUTTON.get()
+                        && (Settings.SHOW_NAVIGATION_BAR_SETTINGS_BUTTON.get()
+                                || Settings.SHOW_TOOLBAR_SETTINGS_BUTTON.get())
         ),
         UPGRADE(
                 List.of(

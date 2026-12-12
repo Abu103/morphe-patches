@@ -116,7 +116,7 @@ public final class NavigationBarPatch {
             put(NavigationBar.NavigationButton.NOTIFICATIONS, Settings.HIDE_NOTIFICATIONS_BUTTON.get());
             put(NavigationBar.NavigationButton.SHORTS, Settings.HIDE_SHORTS_BUTTON.get());
             put(NavigationBar.NavigationButton.SUBSCRIPTIONS, Settings.HIDE_SUBSCRIPTIONS_BUTTON.get());
-            put(NavigationBar.NavigationButton.LIBRARY, Settings.HIDE_YOU_BUTTON.get());
+            put(NavigationBar.NavigationButton.LIBRARY, isYouButtonHidden());
         }
     };
 
@@ -125,7 +125,7 @@ public final class NavigationBarPatch {
     public static final class HideCreateButtonAvailability implements Setting.Availability {
         @Override
         public boolean isAvailable() {
-            return !Settings.HIDE_NAVIGATION_BAR.get() && !Settings.SWAP_CREATE_WITH_NOTIFICATIONS_BUTTON.get();
+            return !isNavigationBarHidden() && !Settings.SWAP_CREATE_WITH_NOTIFICATIONS_BUTTON.get();
         }
 
         @Override
@@ -137,7 +137,7 @@ public final class NavigationBarPatch {
     public static final class HideNotificationsButtonAvailability implements Setting.Availability {
         @Override
         public boolean isAvailable() {
-            return !Settings.HIDE_NAVIGATION_BAR.get() && Settings.SWAP_CREATE_WITH_NOTIFICATIONS_BUTTON.get();
+            return !isNavigationBarHidden() && Settings.SWAP_CREATE_WITH_NOTIFICATIONS_BUTTON.get();
         }
 
         @Override
@@ -149,7 +149,7 @@ public final class NavigationBarPatch {
     public static final class YouButtonAccountSwitcherAvailability implements Setting.Availability {
         @Override
         public boolean isAvailable() {
-            return !Settings.HIDE_NAVIGATION_BAR.get() && !Settings.HIDE_YOU_BUTTON.get();
+            return !isNavigationBarHidden() && !isYouButtonHidden();
         }
 
         @Override
@@ -187,7 +187,7 @@ public final class NavigationBarPatch {
     private static final NavigationBarStyle NAVIGATION_BAR_STYLE = !isPatchIncluded()
             ? NavigationBarStyle.DEFAULT
             : Settings.NAVIGATION_BAR_STYLE.get() == NavigationBarStyle.DEFAULT
-                    && Settings.NAVIGATION_BAR_GLASS.get() && !Settings.HIDE_NAVIGATION_BAR.get()
+                    && Settings.NAVIGATION_BAR_GLASS.get() && !isNavigationBarHidden()
                     ? NavigationBarStyle.TRANSLUCENT
                     : Settings.NAVIGATION_BAR_STYLE.get();
 
@@ -200,14 +200,29 @@ public final class NavigationBarPatch {
      * where the window is drawn behind them, see {@link #isNavigationBarBehindSystemButtons(boolean)}.
      */
     private static final boolean PAGES_BEHIND_GLASS_NAVIGATION_BAR = isPatchIncluded()
-            && Settings.NAVIGATION_BAR_GLASS.get() && !Settings.HIDE_NAVIGATION_BAR.get()
+            && Settings.NAVIGATION_BAR_GLASS.get() && !isNavigationBarHidden()
             && NAVIGATION_BAR_STYLE != NavigationBarStyle.OPAQUE;
 
     private static final boolean NARROW_NAVIGATION_BUTTONS = Settings.NARROW_NAVIGATION_BUTTONS.get();
 
     private static final boolean DISABLE_AUTO_HIDE_NAVIGATION_BAR = Settings.DISABLE_AUTO_HIDE_NAVIGATION_BAR.get();
 
-    private static final boolean HIDE_NAVIGATION_BAR = Settings.HIDE_NAVIGATION_BAR.get();
+    /**
+     * If the You button is hidden. It is hidden only if a Settings button keeps Settings reachable.
+     */
+    static boolean isYouButtonHidden() {
+        return Settings.HIDE_YOU_BUTTON.get()
+                && (Settings.SHOW_SETTINGS_BUTTON.get() || Settings.SHOW_TOOLBAR_SETTINGS_BUTTON.get());
+    }
+
+    /**
+     * If the navigation bar is hidden. It is hidden only if the toolbar Settings button keeps Settings reachable.
+     */
+    static boolean isNavigationBarHidden() {
+        return Settings.HIDE_NAVIGATION_BAR.get() && Settings.SHOW_TOOLBAR_SETTINGS_BUTTON.get();
+    }
+
+    private static final boolean HIDE_NAVIGATION_BAR = isNavigationBarHidden();
 
     private static final boolean HIDE_SHORTS_NAVIGATION_BAR = Settings.HIDE_SHORTS_NAVIGATION_BAR.get();
 

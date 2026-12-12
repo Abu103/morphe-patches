@@ -79,7 +79,7 @@ public final class MusicGlassNavigationBar {
     public static final int BUTTON_LABEL = ResourceUtils.getIdentifier(ResourceType.ID, "text1");
 
     private static final boolean ENABLED = Settings.NAVIGATION_BAR_GLASS.get()
-            && !Settings.HIDE_NAVIGATION_BAR.get()
+            && !(Settings.HIDE_NAVIGATION_BAR.get() && Settings.SHOW_TOOLBAR_SETTINGS_BUTTON.get())
             && PIVOT_BAR != 0;
 
     /**
@@ -940,7 +940,16 @@ public final class MusicGlassNavigationBar {
                                 buttons.views.size(), buttons.contentWidth, buttons.minWidth,
                                 mergedEnabled ? 100 : widthPercent, buttonSpacing, MARGIN_HORIZONTAL,
                                 fullWidth);
-                        final int shown = layout[0];
+                        int shown = layout[0];
+
+                        // The Settings button is the only way to the Morphe settings when the Library button is
+                        // hidden, so it is shown even if the other buttons do not all fit.
+                        if (Settings.HIDE_NAVIGATION_BAR_LIBRARY_BUTTON.get()
+                                && (Settings.SHOW_NAVIGATION_BAR_SETTINGS_BUTTON.get()
+                                        || Settings.SHOW_TOOLBAR_SETTINGS_BUTTON.get())) {
+                            final int settingsIndex = buttons.views.indexOf(NavigationBarPatch.getSettingsButtonView());
+                            if (settingsIndex >= shown) shown++;
+                        }
                         if (GlassNavigationBarLayout.fitButtons(buttons.views, shown, selected, hiddenButtons)) {
                             layoutChanged = true;
                         }

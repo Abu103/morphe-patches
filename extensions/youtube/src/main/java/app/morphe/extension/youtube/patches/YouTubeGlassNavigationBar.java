@@ -62,7 +62,7 @@ public final class YouTubeGlassNavigationBar {
      */
     private static final boolean ENABLED = Settings.NAVIGATION_BAR_GLASS.get()
             && Settings.NAVIGATION_BAR_STYLE.get() != NavigationBarStyle.OPAQUE
-            && !Settings.HIDE_NAVIGATION_BAR.get()
+            && !NavigationBarPatch.isNavigationBarHidden()
             && PIVOT_BAR != 0;
 
     /**
@@ -499,8 +499,11 @@ public final class YouTubeGlassNavigationBar {
     @Nullable
     private static View getSelectedTabView() {
         NavigationButton button = selectedButton;
-        if (button == null) return null;
+        return button == null ? null : getTabView(button);
+    }
 
+    @Nullable
+    private static View getTabView(NavigationButton button) {
         WeakReference<View> reference;
         synchronized (tabViews) {
             reference = tabViews.get(button);
@@ -647,7 +650,14 @@ public final class YouTubeGlassNavigationBar {
                             final int[] layout = GlassNavigationBarLayout.getButtonsLayout(pivotBar.getWidth(),
                                     buttons.views.size(), contentWidth, buttons.minWidth, WIDTH_PERCENT, BUTTON_SPACING,
                                     MARGIN_HORIZONTAL);
-                            final int shown = layout[0];
+                            int shown = layout[0];
+
+                            // The Settings button is the only way to the Morphe settings when the You button is not
+                            // shown, so it is shown even if the other buttons do not all fit.
+                            if (NavigationBarPatch.isYouButtonHidden()) {
+                                final int settingsIndex = buttons.views.indexOf(getTabView(NavigationButton.SETTINGS));
+                                if (settingsIndex >= shown) shown++;
+                            }
 
                             // The buttons that do not fit are hidden from the end, but never the selected one.
                             if (GlassNavigationBarLayout.fitButtons(buttons.views, shown,
