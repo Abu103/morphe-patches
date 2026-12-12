@@ -50,6 +50,7 @@ import app.morphe.extension.reddit.utils.DownloadPathPattern;
 import app.morphe.extension.reddit.utils.RedditAccounts;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
+import app.morphe.extension.shared.settings.SharedSettings;
 import app.morphe.extension.shared.settings.preference.AbstractPreferenceFragment;
 import app.morphe.extension.shared.theme.ThemeUtils;
 import app.morphe.extension.shared.ui.CustomDialog;
@@ -447,6 +448,8 @@ public final class DownloadLocationPreference extends Preference {
             for (String account : DownloadLocationPatch.getAccountsWithOptions()) {
                 folders.add(DownloadLocationPatch.getAccountOptionValue(Option.FOLDER, account));
             }
+            // The folder the settings are exported to is not a download folder.
+            folders.add(SharedSettings.AUTO_EXPORT_FOLDER.get());
             DocumentTree.releaseUnusedPermissions(folders);
         } catch (Exception ex) {
             Logger.printException(() -> "releaseUnusedFolderPermissions failure", ex);
