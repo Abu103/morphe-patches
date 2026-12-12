@@ -7,7 +7,7 @@ import app.morphe.patcher.patch.resourceXml
 internal val enableAndroidDebuggingPatch = patch(
     name = "Enable Android debugging",
     description = "Enables Android developer debugging capabilities. Including this patch can slow down the app.",
-    default = true
+    default = false
 ) {
     execute {
         resourceXml("AndroidManifest.xml").use { manifest ->
