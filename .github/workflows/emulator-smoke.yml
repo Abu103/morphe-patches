@@ -2,143 +2,163 @@ name: Emulator screenshots
 
 on:
   workflow_dispatch:
+    inputs:
+      apk_url:
+        description: "URL of a zip (or single .apk) with clone3051-*.apk, optional stock*.apk, optional stock-*/ folder of split APKs"
+        required: true
+      devices:
+        description: 'Space-separated names from .github/scripts/devices.txt, or "all"'
+        default: "a03"
+      pcts:
+        description: "Space-separated percentages"
+        default: "100 105 125 150 175 200 250"
+      video_url:
+        description: "Video to deep-link"
+        default: "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
+
+permissions:
+  contents: read
 
 jobs:
-  shots:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
+      - id: m
+        env:
+          SEL: ${{ inputs.devices }}
+        run: |
+          set -euo pipefail
+          out=""
+          while read -r name size dens _; do
+            case "$name" in ''|'#'*) continue ;; esac
+            [[ "$name" =~ ^[a-z0-9_-]+$ ]] || { echo "::error::bad device name $name"; exit 1; }
+            if [ "$SEL" = all ] || [[ " $SEL " == *" $name "* ]]; then
+              out+="${out:+,}{\"name\":\"$name\",\"size\":\"$size\",\"density\":\"$dens\"}"
+            fi
+          done < .github/scripts/devices.txt
+          [ -n "$out" ] || { echo "::error::no device matched '$SEL'"; exit 1; }
+          echo "matrix={\"include\":[$out]}" >> "$GITHUB_OUTPUT"
+          echo "$out"
+
+  # Builds the AVD + boot snapshot once and caches it, so the device jobs start in seconds, not minutes.
+  # On a cache hit this job only restores the cache and does nothing else.
+  avd:
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    env:
-      APK_URL: https://filebin.net/morpheemu3051/v5.zip
-
     steps:
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-
-      - name: Fetch test APK
-        run: |
-          set -euo pipefail
-          mkdir -p apks out
-          curl -fsSL --retry 3 --retry-delay 5 -o v5.zip "$APK_URL"
-          unzip -q v5.zip -d apks
-          ls -l apks
-
-      - name: Fetch GmsCore
-        run: |
-          set -euo pipefail
-          curl -fsSL --retry 3 --retry-delay 5 -o apks/gms.apk \
-            "https://github.com/ReVanced/GmsCore/releases/download/v0.3.13.2.250932/app.revanced.android.gms-250932004-signed.apk"
-          ls -l apks/gms.apk
-
-      - name: Run emulator and capture
+      - name: AVD cache
+        id: avd-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+            /usr/local/lib/android/sdk/system-images/android-33/google_apis/x86_64
+          key: avd-api33-google_apis-x86_64-3g-8g-r1
+      - name: Create AVD and boot snapshot
+        if: steps.avd-cache.outputs.cache-hit != 'true'
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
           api-level: 33
           target: google_apis
           arch: x86_64
-          ram-size: 2048
-          emulator-boot-timeout: 900
+          ram-size: 3072M
+          disk-size: 8G
+          force-avd-creation: false
+          emulator-boot-timeout: 600
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none -skin 720x1600
-          script: |
-            set -euo pipefail
-            echo "=== ABI ==="
-            adb shell getprop ro.product.cpu.abilist
-            echo "=== INSTALL GmsCore ==="
-            adb root
-            adb wait-for-device
-            adb install -r apks/gms.apk 2>&1 | tee /tmp/install-gms.log
-            grep -q "^Success" /tmp/install-gms.log
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: echo "AVD snapshot generated"
 
-            echo "=== INSTALL CLONE ==="
-            adb install -r apks/clone3051-v5.apk 2>&1 | tee /tmp/install.log
-            grep -q "^Success" /tmp/install.log
+  shots:
+    needs: [plan, avd]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
 
-            PKG=app.morphe.android.youtube
-            adb shell pm list packages | grep -F "$PKG" || { echo "::error::clone package missing"; adb shell pm list packages | grep -i you; exit 1; }
-            adb shell wm size > out/wm-size.txt
-            adb shell setenforce 0 || true
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
 
-            adb shell "mkdir -p /data/data/$PKG/shared_prefs"
-            UIDGID=$(adb shell stat -c %u:%g "/data/data/$PKG" | tr -d '\r')
-            echo "uid:gid=$UIDGID"
+      - name: Restore AVD cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+            /usr/local/lib/android/sdk/system-images/android-33/google_apis/x86_64
+          key: avd-api33-google_apis-x86_64-3g-8g-r1
 
-            URL="https://www.youtube.com/watch?v=jNQXAC9IVRw"
+      - name: Fetch APKs and GmsCore
+        env:
+          APK_URL: ${{ inputs.apk_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p apks out
+          curl -fsSL --retry 3 --retry-delay 5 -o dl.bin "$APK_URL" & p1=$!
+          curl -fsSL --retry 3 --retry-delay 5 -o apks/gms.apk \
+            "https://github.com/ReVanced/GmsCore/releases/download/v0.3.13.2.250932/app.revanced.android.gms-250932004-signed.apk" & p2=$!
+          wait "$p1"
+          wait "$p2"
+          if unzip -tq dl.bin >/dev/null 2>&1 && ! file dl.bin | grep -qi 'android package'; then
+            unzip -q dl.bin -d apks
+          else
+            cp dl.bin apks/clone3051-single.apk
+          fi
+          find apks -maxdepth 2 \( -name '*.apk' -o -type d \) -exec ls -ld {} \;
 
-            seed() {
-              local pct=$1
-              printf '%s\n' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>" \
-                "<map>" \
-                "    <int name=\"morphe_enlarge_collapse_button_percentage\" value=\"$pct\" />" \
-                "</map>" > /tmp/prefs.xml
-              adb push /tmp/prefs.xml /data/local/tmp/prefs.xml > /dev/null
-              adb shell "cp /data/local/tmp/prefs.xml /data/data/$PKG/shared_prefs/morphe_prefs.xml"
-              adb shell "chown $UIDGID /data/data/$PKG/shared_prefs/morphe_prefs.xml; chmod 660 /data/data/$PKG/shared_prefs/morphe_prefs.xml; restorecon /data/data/$PKG/shared_prefs/morphe_prefs.xml || true"
-              adb shell "cat /data/data/$PKG/shared_prefs/morphe_prefs.xml"
-            }
+      - name: Run emulator and capture
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        env:
+          DEV_NAME: ${{ matrix.name }}
+          SIZE: ${{ matrix.size }}
+          DENSITY: ${{ matrix.density }}
+          PCTS: ${{ inputs.pcts }}
+          VIDEO_URL: ${{ inputs.video_url }}
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          ram-size: 3072M
+          disk-size: 8G
+          force-avd-creation: false
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none -no-snapshot-save
+          script: bash .github/scripts/capture3051.sh
 
-            launch() {
-              adb shell am force-stop "$PKG"
-              sleep 1
-              adb shell am start -W -a android.intent.action.VIEW -d "$URL" "$PKG" || {
-                echo "::error::launch failed"; adb logcat -d -t 300 | tail -n 300; exit 1; }
-              sleep 20
-              adb shell input tap 360 200   # pause + show controls
-              sleep 2
-            }
-
-            echo "=== FIRST RUN SCREENSHOT ==="
-            adb shell am start -W -a android.intent.action.VIEW -d "$URL" "$PKG" || true
-            sleep 12
-            adb exec-out screencap -p > out/v5-firstrun.png
-
-            for pct in 100 105 125 150 175 200 250; do
-              echo "=== $pct ==="
-              seed "$pct"
-              launch
-              adb exec-out screencap -p > "out/v5-portrait-$pct.png"
-              adb shell settings put system accelerometer_rotation 0
-              adb shell settings put system user_rotation 1
-              sleep 4
-              adb shell input tap 800 360   # show controls, stays paused
-              sleep 2
-              adb exec-out screencap -p > "out/v5-fullscreen-$pct.png"
-              adb shell settings put system user_rotation 0
-              sleep 2
-            done
-
-            adb logcat -d > out/logcat.txt || true
-            echo "done"
-
-      - name: Write index
+      - name: Summary
         if: always()
         run: |
-          {
-            echo "# #3051 v5 emulator screenshots"
-            echo
-            echo "- device: Android 13 (API 33), x86_64 emulator, 720x1600, 2 GB"
-            echo "- app: app.morphe.android.youtube (YouTube 21.49.127 clone), GmsCore app.revanced.android.gms"
-            echo "- workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-            echo
-            echo "| file | setting | state |"
-            echo "|---|---|---|"
-            for f in $(ls out/*.png 2>/dev/null | sort); do
-              b=$(basename "$f" .png)
-              case "$b" in
-                v5-firstrun) echo "| $b | first launch | diagnostic |" ;;
-                v5-portrait-*) echo "| $b | ${b##*-}% | portrait, paused, controls shown |" ;;
-                v5-fullscreen-*) echo "| $b | ${b##*-}% | fullscreen landscape, paused, controls shown |" ;;
-                *) echo "| $b | | |" ;;
-              esac
-            done
-          } > out/index.md
-          cat out/index.md
+          [ -f out/index.md ] && cat out/index.md >> "$GITHUB_STEP_SUMMARY" || true
+          [ -f out/status.txt ] && { echo '```'; cat out/status.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: 3051-v5-emulator
+          name: 3051-emulator-${{ matrix.name }}
           path: out/
+          if-no-files-found: warn
+          retention-days: 3

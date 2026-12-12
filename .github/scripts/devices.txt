@@ -1,0 +1,7 @@
+# name   size       density   (add or edit lines freely; select with the workflow's `devices` input, or "all")
+# a03: Samsung A03, 720x1600; the stock collapse button measured 83 px on the real phone. The emulator prints
+# its own 100% size in out/view-sizes.txt, so adjust the density here if it does not match.
+a03      720x1600   280
+small    720x1280   320
+fhd      1080x2400  420
+large    1440x3120  560
