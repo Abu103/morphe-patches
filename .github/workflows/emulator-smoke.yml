@@ -1,86 +1,144 @@
-name: Emulator smoke
-
-# Manual-only: boots an Android 33 emulator on a free GitHub runner and uploads
-# a screenshot + device info as artifacts. Proves the no-card emulator path for
-# scripted capture runs (3051/5388/5682) without a physical phone.
-# Push-triggered on this branch because workflow_dispatch needs the file on the
-# default branch; keep it off the patch branches themselves.
+name: Emulator screenshots
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - wip/emulator
-    paths:
-      - .github/workflows/emulator-smoke.yml
 
 jobs:
-  smoke:
-    name: Boot emulator
+  shots:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
+    env:
+      APK_URL: https://filebin.net/morpheemu3051/v5.zip
+
     steps:
-      - name: Cache Android SDK
-        uses: actions/cache@v4
-        with:
-          path: /usr/local/lib/android/sdk
-          key: sdk-33-${{ runner.os }}-${{ hashFiles('.github/workflows/emulator-smoke.yml') }}
-          restore-keys: |
-            sdk-33-${{ runner.os }}-
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools emulator system-images;android-33;google_apis;x86_64
-
-      - name: Create AVD
-        run: |
-          echo "y" | avdmanager create avd -n test33 -k "system-images;android-33;google_apis;x86_64" -d pixel_4
-
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
-          sudo udevadm trigger --action=change
-          ls -l /dev/kvm
+          sudo udevadm trigger --name-match=kvm
 
-      - name: Boot emulator
+      - name: Fetch test APK
         run: |
-          export PATH="$ANDROID_HOME/emulator:$PATH"
-          nohup emulator -avd test33 -no-window -no-audio -gpu swiftshader_indirect -no-snapshot-save -wipe-data > /tmp/emulator.log 2>&1 &
-          end=$((SECONDS+300))
-          booted=""
-          while [ $SECONDS -lt $end ]; do
-            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
-              booted=1
-              break
-            fi
-            sleep 10
-          done
-          if [ -z "$booted" ]; then
-            echo "Emulator did not finish booting within 300s"
-            tail -100 /tmp/emulator.log
-            exit 1
-          fi
-          adb shell getprop sys.boot_completed
+          set -euo pipefail
+          mkdir -p apks out
+          curl -fsSL --retry 3 --retry-delay 5 -o v5.zip "$APK_URL"
+          unzip -q v5.zip -d apks
+          ls -l apks
 
-      - name: Device info and screenshot
+      - name: Fetch GmsCore
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --retry-delay 5 -o apks/gms.apk \
+            "https://github.com/ReVanced/GmsCore/releases/download/v0.3.13.2.250932/app.revanced.android.gms-250932004-signed.apk"
+          ls -l apks/gms.apk
+
+      - name: Run emulator and capture
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          ram-size: 2048
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none -skin 720x1600
+          script: |
+            set -euo pipefail
+            echo "=== ABI ==="
+            adb shell getprop ro.product.cpu.abilist
+            echo "=== INSTALL GmsCore ==="
+            adb root
+            adb wait-for-device
+            adb install -r apks/gms.apk 2>&1 | tee /tmp/install-gms.log
+            grep -q "^Success" /tmp/install-gms.log
+
+            echo "=== INSTALL CLONE ==="
+            adb install -r apks/clone3051-v5.apk 2>&1 | tee /tmp/install.log
+            grep -q "^Success" /tmp/install.log
+
+            PKG=app.morphe.android.youtube
+            adb shell pm list packages | grep -F "$PKG" || { echo "::error::clone package missing"; adb shell pm list packages | grep -i you; exit 1; }
+            adb shell wm size > out/wm-size.txt
+            adb shell setenforce 0 || true
+
+            adb shell "mkdir -p /data/data/$PKG/shared_prefs"
+            UIDGID=$(adb shell stat -c %u:%g "/data/data/$PKG" | tr -d '\r')
+            echo "uid:gid=$UIDGID"
+
+            URL="https://www.youtube.com/watch?v=jNQXAC9IVRw"
+
+            seed() {
+              local pct=$1
+              printf '%s\n' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>" \
+                "<map>" \
+                "    <int name=\"morphe_enlarge_collapse_button_percentage\" value=\"$pct\" />" \
+                "</map>" > /tmp/prefs.xml
+              adb push /tmp/prefs.xml /data/local/tmp/prefs.xml > /dev/null
+              adb shell "cp /data/local/tmp/prefs.xml /data/data/$PKG/shared_prefs/morphe_prefs.xml"
+              adb shell "chown $UIDGID /data/data/$PKG/shared_prefs/morphe_prefs.xml; chmod 660 /data/data/$PKG/shared_prefs/morphe_prefs.xml; restorecon /data/data/$PKG/shared_prefs/morphe_prefs.xml || true"
+              adb shell "cat /data/data/$PKG/shared_prefs/morphe_prefs.xml"
+            }
+
+            launch() {
+              adb shell am force-stop "$PKG"
+              sleep 1
+              adb shell am start -W -a android.intent.action.VIEW -d "$URL" "$PKG" || {
+                echo "::error::launch failed"; adb logcat -d -t 300 | tail -n 300; exit 1; }
+              sleep 20
+              adb shell input tap 360 200   # pause + show controls
+              sleep 2
+            }
+
+            echo "=== FIRST RUN SCREENSHOT ==="
+            adb shell am start -W -a android.intent.action.VIEW -d "$URL" "$PKG" || true
+            sleep 12
+            adb exec-out screencap -p > out/v5-firstrun.png
+
+            for pct in 100 105 125 150 175 200 250; do
+              echo "=== $pct ==="
+              seed "$pct"
+              launch
+              adb exec-out screencap -p > "out/v5-portrait-$pct.png"
+              adb shell settings put system accelerometer_rotation 0
+              adb shell settings put system user_rotation 1
+              sleep 4
+              adb shell input tap 800 360   # show controls, stays paused
+              sleep 2
+              adb exec-out screencap -p > "out/v5-fullscreen-$pct.png"
+              adb shell settings put system user_rotation 0
+              sleep 2
+            done
+
+            adb logcat -d > out/logcat.txt || true
+            echo "done"
+
+      - name: Write index
+        if: always()
         run: |
           {
-            adb shell getprop ro.product.model
-            adb shell getprop ro.build.version.release
-            adb shell getprop ro.build.version.sdk
-            adb shell wm size
-            adb shell wm density
-          } > smoke-info.txt
-          adb exec-out screencap -p > smoke.png
-          cat smoke-info.txt
+            echo "# #3051 v5 emulator screenshots"
+            echo
+            echo "- device: Android 13 (API 33), x86_64 emulator, 720x1600, 2 GB"
+            echo "- app: app.morphe.android.youtube (YouTube 21.49.127 clone), GmsCore app.revanced.android.gms"
+            echo "- workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "| file | setting | state |"
+            echo "|---|---|---|"
+            for f in $(ls out/*.png 2>/dev/null | sort); do
+              b=$(basename "$f" .png)
+              case "$b" in
+                v5-firstrun) echo "| $b | first launch | diagnostic |" ;;
+                v5-portrait-*) echo "| $b | ${b##*-}% | portrait, paused, controls shown |" ;;
+                v5-fullscreen-*) echo "| $b | ${b##*-}% | fullscreen landscape, paused, controls shown |" ;;
+                *) echo "| $b | | |" ;;
+              esac
+            done
+          } > out/index.md
+          cat out/index.md
 
-      - name: Upload artifacts
+      - name: Upload screenshots
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: emulator-smoke
-          path: |
-            smoke.png
-            smoke-info.txt
-            /tmp/emulator.log
+          name: 3051-v5-emulator
+          path: out/
