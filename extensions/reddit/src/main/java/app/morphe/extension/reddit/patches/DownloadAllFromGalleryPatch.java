@@ -288,7 +288,9 @@ public final class DownloadAllFromGalleryPatch {
             if (isInMediaStore(itemUri)) {
                 ContentValues published = new ContentValues();
                 published.put(MediaStore.MediaColumns.IS_PENDING, 0);
-                resolver.update(itemUri, published, null, null);
+                if (resolver.update(itemUri, published, null, null) != 1) {
+                    throw new IOException("Could not publish " + itemUri);
+                }
             }
         } catch (IOException | RuntimeException ex) {
             // Do not leave a partial or still-pending file behind.
