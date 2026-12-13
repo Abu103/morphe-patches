@@ -808,7 +808,13 @@ public abstract class AbstractPreferenceFragment extends PreferenceFragment {
         Consumer<Boolean> resultConsumer = pendingTextExportResult;
         File cacheFile = pendingExportCacheFile();
         boolean hasCachedLines = cacheFile != null && cacheFile.isFile();
-        if (lines == null && !hasCachedLines) return;
+        if (lines == null && !hasCachedLines) {
+            if (resultConsumer != null) {
+                clearPendingExport();
+                resultConsumer.accept(false);
+            }
+            return;
+        }
 
         boolean success = false;
         try (OutputStream out = getContext().getContentResolver().openOutputStream(uri, "rwt")) {
@@ -853,8 +859,11 @@ public abstract class AbstractPreferenceFragment extends PreferenceFragment {
             Logger.printException(() -> "readTextFromUri failure", ex);
         }
 
-        pendingTextImportResult.accept(text);
+        // Snapshot-and-clear before calling, like the export and folder paths: a
+        // throwing or re-launching consumer must not leak or lose the next result.
+        Consumer<String> resultConsumer = pendingTextImportResult;
         pendingTextImportResult = null;
+        resultConsumer.accept(text);
     }
 
     /**
