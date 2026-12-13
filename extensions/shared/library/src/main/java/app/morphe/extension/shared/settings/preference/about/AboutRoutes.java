@@ -108,6 +108,15 @@ class AboutRoutes {
         return fetchedLinks != null;
     }
 
+    /**
+     * The dialogs hand these URLs to a browser, which should never be asked for anything else.
+     * Scheme names ignore case, so the check does too.
+     */
+    static boolean isWebUrl(String url) {
+        return url.regionMatches(true, 0, "https://", 0, 8)
+                || url.regionMatches(true, 0, "http://", 0, 7);
+    }
+
     static List<MorpheAboutPreference.WebLink> fetchAboutLinks() {
         try {
             if (hasFetchedLinks()) return fetchedLinks;
@@ -135,8 +144,7 @@ class AboutRoutes {
             JSONArray donations = json.getJSONObject("donations").getJSONArray("links");
             for (int i = 0, length = donations.length(); i < length; i++) {
                 MorpheAboutPreference.WebLink link = new MorpheAboutPreference.WebLink(donations.getJSONObject(i), true);
-                // The dialogs hand these to a browser, which should never be asked for anything else.
-                if (!link.url.startsWith("https://") && !link.url.startsWith("http://")) continue;
+                if (!isWebUrl(link.url)) continue;
                 if (link.preferred) {
                     links.add(link);
                 }
@@ -145,8 +153,7 @@ class AboutRoutes {
             JSONArray socials = json.getJSONArray("socials");
             for (int i = 0, length = socials.length(); i < length; i++) {
                 MorpheAboutPreference.WebLink link = new MorpheAboutPreference.WebLink(socials.getJSONObject(i), false);
-                // The dialogs hand these to a browser, which should never be asked for anything else.
-                if (!link.url.startsWith("https://") && !link.url.startsWith("http://")) continue;
+                if (!isWebUrl(link.url)) continue;
 
                 links.add(link);
             }
@@ -268,13 +275,15 @@ class AboutRoutes {
         for (int i = 0, length = array.length(); i < length; i++) {
             JSONObject json = array.getJSONObject(i);
             String url = json.getString("url");
-            // The dialogs hand these to a browser, which should never be asked for anything else.
-            if (!url.startsWith("https://") && !url.startsWith("http://")) continue;
+            if (!isWebUrl(url)) continue;
+
+            String avatar = json.isNull("avatar") ? null : json.getString("avatar");
+            if (avatar != null && !isWebUrl(avatar)) avatar = null;
 
             people.add(new Person(
                     json.getString("name"),
                     url,
-                    json.isNull("avatar") ? null : json.getString("avatar"),
+                    avatar,
                     json.optBoolean("mega")
             ));
         }

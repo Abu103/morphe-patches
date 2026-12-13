@@ -71,8 +71,13 @@ class AboutLinksWebClient extends WebViewClient {
                 return true;
             }
 
-            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-            context.startActivity(intent);
+            // Only web links may leave the dialog. Anything else (intent:, tel:, file:)
+            // reaching this handler is dropped instead of being opened.
+            String scheme = request.getUrl().getScheme();
+            if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                context.startActivity(intent);
+            }
         } catch (Exception ex) {
             Logger.printException(() -> "shouldOverrideUrlLoading failure", ex);
         }

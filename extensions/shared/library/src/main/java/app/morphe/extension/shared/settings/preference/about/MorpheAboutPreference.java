@@ -158,7 +158,7 @@ public class MorpheAboutPreference extends Preference {
             } else {
                 html.append("<div class=\"version-status update\"><div class=\"version-status-text\">")
                         .append(useNonBreakingHyphens(getString("morphe_settings_about_update_available",
-                                AboutDialogStyle.isolateLtr(currentVersion))))
+                                AboutDialogStyle.isolateLtr(AboutDialogStyle.escapeHtml(currentVersion)))))
                         .append("<div class=\"version-hint\">")
                         .append(getString("morphe_settings_about_update_hint"))
                         .append("</div></div><a href=\"").append(MANAGER_LINK_PLACEHOLDER_URL)
