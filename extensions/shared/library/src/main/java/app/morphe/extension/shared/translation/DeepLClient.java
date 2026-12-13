@@ -26,6 +26,9 @@ public final class DeepLClient {
     /** Keys of the free plan end with this, and only work with {@link #API_FREE_URL}. */
     private static final String FREE_API_KEY_SUFFIX = ":fx";
 
+    /** Most texts DeepL accepts in one request. */
+    private static final int MAX_TEXTS_PER_REQUEST = 50;
+
     private DeepLClient() {
     }
 
@@ -50,7 +53,7 @@ public final class DeepLClient {
      * Translates texts in one request, and reports the language each was written in.
      * Always call off the main thread.
      *
-     * @param texts          At most 50 texts, the limit of a DeepL request.
+     * @param texts          Texts to translate. Sent in DeepL-sized chunks behind the scenes.
      * @param targetLanguage Language code such as {@code uk} or {@code zh-TW}.
      * @return The translations, in the order the texts were given.
      * @throws TextTranslator.TranslationHttpException If DeepL answers with an error.
@@ -71,18 +74,25 @@ public final class DeepLClient {
 
     private static JSONArray request(List<String> texts, String targetLanguage, String apiKey)
             throws Exception {
-        JSONArray textArray = new JSONArray();
-        for (String text : texts) {
-            textArray.put(text);
-        }
-        JSONObject body = new JSONObject();
-        body.put("text", textArray);
-        body.put("target_lang", toDeepLLanguage(targetLanguage));
-
         String url = apiKey.endsWith(FREE_API_KEY_SUFFIX) ? API_FREE_URL : API_PRO_URL;
-        String response = TextTranslator.post(url, "application/json; charset=utf-8",
-                body.toString(), "Authorization", "DeepL-Auth-Key " + apiKey, "DeepL");
-        return new JSONObject(response).getJSONArray("translations");
+        JSONArray translations = new JSONArray();
+        for (int start = 0; start < texts.size(); start += MAX_TEXTS_PER_REQUEST) {
+            JSONArray textArray = new JSONArray();
+            for (int i = start, end = Math.min(texts.size(), start + MAX_TEXTS_PER_REQUEST); i < end; i++) {
+                textArray.put(texts.get(i));
+            }
+            JSONObject body = new JSONObject();
+            body.put("text", textArray);
+            body.put("target_lang", toDeepLLanguage(targetLanguage));
+
+            String response = TextTranslator.post(url, "application/json; charset=utf-8",
+                    body.toString(), "Authorization", "DeepL-Auth-Key " + apiKey, "DeepL");
+            JSONArray chunkTranslations = new JSONObject(response).getJSONArray("translations");
+            for (int i = 0, length = chunkTranslations.length(); i < length; i++) {
+                translations.put(chunkTranslations.getJSONObject(i));
+            }
+        }
+        return translations;
     }
 
     /**
