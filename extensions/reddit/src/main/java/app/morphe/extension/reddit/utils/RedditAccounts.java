@@ -63,7 +63,12 @@ public final class RedditAccounts {
             String name = null;
             File file = new File(context.getFilesDir(), "datastore/" + STORE_NAME + ".preferences_pb");
             if (file.exists()) {
-                name = readStringPreference(Files.readAllBytes(file.toPath()), ACCOUNT_NAME_KEY);
+                try {
+                    name = readStringPreference(Files.readAllBytes(file.toPath()), ACCOUNT_NAME_KEY);
+                } catch (Exception ex) {
+                    // Fall through to shared preferences below.
+                    Logger.printException(() -> "Failed to read the account from the datastore", ex);
+                }
             }
             if (name == null) {
                 SharedPreferences preferences = context.getSharedPreferences(STORE_NAME, Context.MODE_PRIVATE);
@@ -112,11 +117,13 @@ public final class RedditAccounts {
      */
     @Nullable
     @SuppressWarnings("SameParameterValue")
-    private static String readStringPreference(byte[] data, String key) {
+    static String readStringPreference(byte[] data, String key) {
         int[] position = {0};
         while (position[0] < data.length) {
             readVarint(data, position); // Entry field.
-            final int entryEnd = readVarint(data, position) + position[0];
+            final int entryLength = readVarint(data, position);
+            if (entryLength < 0 || entryLength > data.length - position[0]) return null;
+            final int entryEnd = position[0] + entryLength;
 
             String entryKey = null;
             String entryValue = null;
@@ -124,11 +131,13 @@ public final class RedditAccounts {
                 final int field = readVarint(data, position) >>> 3;
                 final int length = readVarint(data, position);
                 final int start = position[0];
+                if (length < 0 || length > entryEnd - start) return null;
                 if (field == ENTRY_KEY_FIELD) {
                     entryKey = new String(data, start, length, StandardCharsets.UTF_8);
-                } else if (field == ENTRY_VALUE_FIELD && data[start] == VALUE_STRING_TAG) {
+                } else if (field == ENTRY_VALUE_FIELD && length > 0 && data[start] == VALUE_STRING_TAG) {
                     position[0]++;
                     final int stringLength = readVarint(data, position);
+                    if (stringLength < 0 || stringLength > entryEnd - position[0]) return null;
                     entryValue = new String(data, position[0], stringLength, StandardCharsets.UTF_8);
                 }
                 position[0] = start + length;
