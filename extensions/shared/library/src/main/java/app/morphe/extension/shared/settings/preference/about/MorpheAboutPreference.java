@@ -109,7 +109,7 @@ public class MorpheAboutPreference extends Preference {
         html.append("<a href=\"").append(AboutDialogStyle.escapeHtml(url))
                 .append(wide ? "\" class=\"tile wide\">" : "\" class=\"tile\">")
                 .append(icon)
-                .append("<span class=\"tile-title\">").append(title).append("</span>")
+                .append("<span class=\"tile-title\">").append(AboutDialogStyle.escapeHtml(title)).append("</span>")
                 .append("</a>");
     }
 

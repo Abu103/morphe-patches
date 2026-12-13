@@ -135,6 +135,8 @@ class AboutRoutes {
             JSONArray donations = json.getJSONObject("donations").getJSONArray("links");
             for (int i = 0, length = donations.length(); i < length; i++) {
                 MorpheAboutPreference.WebLink link = new MorpheAboutPreference.WebLink(donations.getJSONObject(i), true);
+                // The dialogs hand these to a browser, which should never be asked for anything else.
+                if (!link.url.startsWith("https://") && !link.url.startsWith("http://")) continue;
                 if (link.preferred) {
                     links.add(link);
                 }
@@ -143,6 +145,8 @@ class AboutRoutes {
             JSONArray socials = json.getJSONArray("socials");
             for (int i = 0, length = socials.length(); i < length; i++) {
                 MorpheAboutPreference.WebLink link = new MorpheAboutPreference.WebLink(socials.getJSONObject(i), false);
+                // The dialogs hand these to a browser, which should never be asked for anything else.
+                if (!link.url.startsWith("https://") && !link.url.startsWith("http://")) continue;
 
                 links.add(link);
             }
