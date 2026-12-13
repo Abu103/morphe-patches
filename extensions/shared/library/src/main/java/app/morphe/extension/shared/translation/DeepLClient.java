@@ -9,6 +9,7 @@
 package app.morphe.extension.shared.translation;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
@@ -88,6 +89,10 @@ public final class DeepLClient {
             String response = TextTranslator.post(url, "application/json; charset=utf-8",
                     body.toString(), "Authorization", "DeepL-Auth-Key " + apiKey, "DeepL");
             JSONArray chunkTranslations = new JSONObject(response).getJSONArray("translations");
+            if (chunkTranslations.length() != end - start) {
+                throw new JSONException("Translated " + chunkTranslations.length()
+                        + " texts instead of " + (end - start));
+            }
             for (int i = 0, length = chunkTranslations.length(); i < length; i++) {
                 translations.put(chunkTranslations.getJSONObject(i));
             }
