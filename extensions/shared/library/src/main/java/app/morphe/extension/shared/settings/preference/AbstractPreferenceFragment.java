@@ -709,10 +709,7 @@ public abstract class AbstractPreferenceFragment extends PreferenceFragment {
             intent.putExtra(Intent.EXTRA_TITLE, fileName);
             startActivityForResult(intent, WRITE_TEXT_REQUEST_CODE);
         } catch (Exception ex) {
-            pendingLinesToExport = null;
-            pendingTextExportResult = null;
-            File cacheFile = pendingExportCacheFile();
-            if (cacheFile != null) Utils.deleteQuietly(cacheFile);
+            clearPendingExport();
             Logger.printException(() -> "exportLinesActivity failure", ex);
         }
     }
@@ -782,9 +779,17 @@ public abstract class AbstractPreferenceFragment extends PreferenceFragment {
             return;
         }
         if (!tempFile.renameTo(cacheFile)) {
+            Logger.printInfo(() -> "Could not publish the pending export cache");
             Utils.deleteQuietly(tempFile);
             Utils.deleteQuietly(cacheFile);
         }
+    }
+
+    private void clearPendingExport() {
+        pendingLinesToExport = null;
+        pendingTextExportResult = null;
+        File cacheFile = pendingExportCacheFile();
+        if (cacheFile != null) Utils.deleteQuietly(cacheFile);
     }
 
     private static void writeLines(BufferedWriter writer, Collection<String> lines) throws IOException {
@@ -832,9 +837,7 @@ public abstract class AbstractPreferenceFragment extends PreferenceFragment {
             Logger.printException(() -> "saveTextToUri failure", ex);
         }
 
-        pendingLinesToExport = null;
-        pendingTextExportResult = null;
-        if (cacheFile != null) Utils.deleteQuietly(cacheFile);
+        clearPendingExport();
         if (resultConsumer != null) resultConsumer.accept(success);
     }
 
@@ -1123,10 +1126,7 @@ public abstract class AbstractPreferenceFragment extends PreferenceFragment {
                 saveTextToUri(data.getData());
             } else {
                 // Picker cancelled: drop the pending export instead of retaining it.
-                pendingLinesToExport = null;
-                pendingTextExportResult = null;
-                File cacheFile = pendingExportCacheFile();
-                if (cacheFile != null) Utils.deleteQuietly(cacheFile);
+                clearPendingExport();
             }
         } else if (requestCode == READ_TEXT_REQUEST_CODE) {
             if (resultCode == Activity.RESULT_OK && data != null) {
