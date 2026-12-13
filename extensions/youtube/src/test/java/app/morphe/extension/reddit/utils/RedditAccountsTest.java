@@ -1,0 +1,108 @@
+/*
+ * Copyright 2026 Morphe.
+ * https://github.com/MorpheApp/morphe-patches
+ *
+ * See the included NOTICE file for GPLv3 Section 7 terms that apply to this code.
+ */
+
+package app.morphe.extension.reddit.utils;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+
+import org.junit.Test;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+
+/**
+ * The hand-read DataStore PreferenceMap parser. Corrupt or truncated files must
+ * return null so the caller falls back to shared preferences, not throw.
+ */
+public class RedditAccountsTest {
+
+    private static final String KEY = "active_session_name";
+    private static final String VALUE = "com.reddit.auth_active.someuser";
+
+    @Test
+    public void readsStringValueForKey() {
+        assertEquals(VALUE, RedditAccounts.readStringPreference(preferenceEntry(KEY, VALUE), KEY));
+    }
+
+    @Test
+    public void findsValueInSecondEntry() {
+        byte[] data = concat(
+                preferenceEntry("other_key", "other_value"),
+                preferenceEntry(KEY, VALUE));
+
+        assertEquals(VALUE, RedditAccounts.readStringPreference(data, KEY));
+    }
+
+    @Test
+    public void returnsNullForMissingKey() {
+        assertNull(RedditAccounts.readStringPreference(preferenceEntry("other_key", "other_value"), KEY));
+    }
+
+    @Test
+    public void returnsNullForTruncatedEntry() {
+        byte[] entry = preferenceEntry(KEY, VALUE);
+        byte[] truncated = Arrays.copyOf(entry, entry.length - 3);
+
+        assertNull(RedditAccounts.readStringPreference(truncated, KEY));
+    }
+
+    @Test
+    public void returnsNullForOversizedLength() {
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        writeVarint(data, (1 << 3) | 2);
+        writeVarint(data, Integer.MAX_VALUE);
+        data.write('a');
+        data.write('b');
+        data.write('c');
+
+        assertNull(RedditAccounts.readStringPreference(data.toByteArray(), KEY));
+    }
+
+    @Test
+    public void returnsNullForEmptyData() {
+        assertNull(RedditAccounts.readStringPreference(new byte[0], KEY));
+    }
+
+    private static byte[] preferenceEntry(String key, String value) {
+        byte[] keyField = lengthDelimited(1, key.getBytes(StandardCharsets.UTF_8));
+        byte[] stringField = lengthDelimited(5, value.getBytes(StandardCharsets.UTF_8));
+        byte[] valueField = lengthDelimited(2, stringField);
+
+        ByteArrayOutputStream entry = new ByteArrayOutputStream();
+        entry.write(keyField, 0, keyField.length);
+        entry.write(valueField, 0, valueField.length);
+        return lengthDelimited(1, entry.toByteArray());
+    }
+
+    private static byte[] lengthDelimited(int fieldNumber, byte[] payload) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        writeVarint(out, (fieldNumber << 3) | 2);
+        writeVarint(out, payload.length);
+        out.write(payload, 0, payload.length);
+        return out.toByteArray();
+    }
+
+    private static void writeVarint(ByteArrayOutputStream out, int value) {
+        while (true) {
+            if ((value & ~0x7F) == 0) {
+                out.write(value);
+                return;
+            }
+            out.write((value & 0x7F) | 0x80);
+            value >>>= 7;
+        }
+    }
+
+    private static byte[] concat(byte[] first, byte[] second) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(first, 0, first.length);
+        out.write(second, 0, second.length);
+        return out.toByteArray();
+    }
+}
