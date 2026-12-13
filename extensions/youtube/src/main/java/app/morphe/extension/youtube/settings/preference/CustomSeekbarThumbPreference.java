@@ -109,35 +109,49 @@ public class CustomSeekbarThumbPreference extends Preference {
 
             // Copying and decoding the picked file can block, so import off the main
             // thread. The fixed temp file also means only one import may run at a time.
-            Utils.runOnBackgroundThread(() -> {
-                String fileName;
-                boolean imported;
-                try {
-                    fileName = CustomFontFilePreference.getFileName(appContext, uri);
-                    imported = fileName != null
-                            && CustomSeekbarThumbPatch.importThumbFile(appContext, uri);
-                } catch (Exception ex) {
-                    Logger.printException(() -> "handleActivityResult failure", ex);
-                    return;
-                } finally {
-                    IMPORTING.set(false);
-                }
-                Utils.runOnMainThreadNowOrLater(() -> {
-                    if (!imported) {
-                        Utils.showToastLong(str("morphe_custom_seekbar_thumb_file_invalid"));
-                        return;
+            try {
+                Utils.runOnBackgroundThread(() -> {
+                    String fileName = null;
+                    boolean imported = false;
+                    boolean failed = false;
+                    try {
+                        fileName = CustomFontFilePreference.getFileName(appContext, uri);
+                        imported = fileName != null
+                                && CustomSeekbarThumbPatch.importThumbFile(appContext, uri);
+                    } catch (Exception ex) {
+                        Logger.printException(() -> "handleActivityResult failure", ex);
+                        failed = true;
                     }
+                    try {
+                        if (!failed) {
+                            final String importedFileName = fileName;
+                            final boolean wasImported = imported;
+                            Utils.runOnMainThreadNowOrLater(() -> {
+                                if (!wasImported) {
+                                    Utils.showToastLong(str("morphe_custom_seekbar_thumb_file_invalid"));
+                                    return;
+                                }
 
-                    Settings.CUSTOM_SEEKBAR_THUMB_FILE.save(fileName);
+                                Settings.CUSTOM_SEEKBAR_THUMB_FILE.save(importedFileName);
 
-                    CustomSeekbarThumbPreference preference = shownPreference.get();
-                    if (preference != null) {
-                        preference.updateSummary();
+                                CustomSeekbarThumbPreference preference = shownPreference.get();
+                                if (preference != null) {
+                                    preference.updateSummary();
+                                }
+
+                                CustomSeekbarThumbPatch.reloadThumb();
+                            });
+                        }
+                    } finally {
+                        // Release only after the result callback is queued, so a second
+                        // pick can never apply its result before this one.
+                        IMPORTING.set(false);
                     }
-
-                    CustomSeekbarThumbPatch.reloadThumb();
                 });
-            });
+            } catch (Exception ex) {
+                IMPORTING.set(false);
+                throw ex;
+            }
         } catch (Exception ex) {
             Logger.printException(() -> "handleActivityResult failure", ex);
         }
