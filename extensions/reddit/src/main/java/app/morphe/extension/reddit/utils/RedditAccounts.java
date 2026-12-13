@@ -137,7 +137,7 @@ public final class RedditAccounts {
                 } else if (field == ENTRY_VALUE_FIELD && length > 0 && data[start] == VALUE_STRING_TAG) {
                     position[0]++;
                     final int stringLength = readVarint(data, position);
-                    if (stringLength < 0 || stringLength > entryEnd - position[0]) return null;
+                    if (stringLength < 0 || stringLength > start + length - position[0]) return null;
                     entryValue = new String(data, position[0], stringLength, StandardCharsets.UTF_8);
                 }
                 position[0] = start + length;
@@ -148,13 +148,18 @@ public final class RedditAccounts {
         return null;
     }
 
+    /**
+     * @return The varint value, or -1 if the data ends mid-varint or it is overlong.
+     *         Every caller bounds-checks the result, so -1 always fails closed.
+     */
     private static int readVarint(byte[] data, int[] position) {
         int result = 0;
         for (int shift = 0; shift < 32; shift += 7) {
+            if (position[0] >= data.length) return -1;
             final byte b = data[position[0]++];
             result |= (b & 0x7F) << shift;
             if ((b & 0x80) == 0) return result;
         }
-        throw new IllegalStateException("Malformed varint");
+        return -1;
     }
 }
