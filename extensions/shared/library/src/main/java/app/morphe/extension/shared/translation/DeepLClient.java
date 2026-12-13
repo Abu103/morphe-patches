@@ -78,8 +78,9 @@ public final class DeepLClient {
         String url = apiKey.endsWith(FREE_API_KEY_SUFFIX) ? API_FREE_URL : API_PRO_URL;
         JSONArray translations = new JSONArray();
         for (int start = 0; start < texts.size(); start += MAX_TEXTS_PER_REQUEST) {
+            final int end = Math.min(texts.size(), start + MAX_TEXTS_PER_REQUEST);
             JSONArray textArray = new JSONArray();
-            for (int i = start, end = Math.min(texts.size(), start + MAX_TEXTS_PER_REQUEST); i < end; i++) {
+            for (int i = start; i < end; i++) {
                 textArray.put(texts.get(i));
             }
             JSONObject body = new JSONObject();
