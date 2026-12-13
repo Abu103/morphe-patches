@@ -255,10 +255,12 @@ public final class TextTranslator {
      */
     public static List<Translation> translateTextsWithGtx(List<String> texts, String targetLanguage) throws Exception {
         StringBuilder joined = new StringBuilder();
+        boolean first = true;
         for (String text : texts) {
-            if (Utils.isNotEmpty(joined)) {
+            if (!first) {
                 joined.append('\n');
             }
+            first = false;
             joined.append(text.replace('\n', ' '));
         }
         return request(joined.toString(), GOOGLE_TRANSLATE_URL + targetLanguage,
@@ -336,10 +338,12 @@ public final class TextTranslator {
                                              boolean preferTranslatedRomanization,
                                              String lineSeparator) throws Exception {
         StringBuilder joined = new StringBuilder(100 * lines.size());
+        boolean first = true;
         for (String line : lines) {
-            if (Utils.isNotEmpty(joined)) {
+            if (!first) {
                 joined.append(lineSeparator);
             }
+            first = false;
             joined.append(line);
         }
 
