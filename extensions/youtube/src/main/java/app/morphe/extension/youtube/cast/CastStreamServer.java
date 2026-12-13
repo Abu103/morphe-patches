@@ -64,6 +64,7 @@ final class CastStreamServer implements Closeable {
     private static final byte[] EMPTY_VTT = "WEBVTT\n\n".getBytes(StandardCharsets.UTF_8);
     private static final int UPSTREAM_TIMEOUT_MILLISECONDS = 20_000;
     private static final int BUFFER_SIZE = 64 * 1024;
+    private static final int MAX_CAPTION_BYTES = 16 * 1024 * 1024;
     /**
      * Largest range asked from YouTube at once, so a receiver that stops reading costs little.
      */
@@ -312,7 +313,13 @@ final class CastStreamServer implements Closeable {
                 ByteArrayOutputStream data = new ByteArrayOutputStream();
                 byte[] buffer = new byte[BUFFER_SIZE];
                 int read;
+                int totalRead = 0;
                 while ((read = input.read(buffer)) > 0) {
+                    totalRead += read;
+                    if (totalRead > MAX_CAPTION_BYTES) {
+                        Logger.printInfo(() -> "Captions response too large");
+                        return EMPTY_VTT;
+                    }
                     data.write(buffer, 0, read);
                 }
                 return data.size() > 0 ? data.toByteArray() : EMPTY_VTT;
