@@ -43,8 +43,10 @@ public class ScrobbleManager {
         return instance;
     }
 
-    private static volatile Pattern customRegexPattern;
-    private static volatile String customRegexSource;
+    private record CustomRegexCache(String source, @Nullable Pattern pattern) {
+    }
+
+    private static volatile CustomRegexCache customRegexCache;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -150,18 +152,21 @@ public class ScrobbleManager {
         String customRegex = Settings.SCROBBLING_CUSTOM_REGEX.get();
         if (customRegex.isBlank()) return input;
 
-        Pattern pattern = customRegexPattern;
-        if (pattern == null || !customRegex.equals(customRegexSource)) {
+        CustomRegexCache cache = customRegexCache;
+        if (cache == null || !customRegex.equals(cache.source())) {
+            Pattern compiled;
             try {
-                pattern = Pattern.compile(customRegex);
+                compiled = Pattern.compile(customRegex);
             } catch (Exception ex) {
                 Logger.printException(() -> "Error applying custom regex: " + customRegex, ex);
-                return input;
+                compiled = null;
             }
-            customRegexPattern = pattern;
-            customRegexSource = customRegex;
+            cache = new CustomRegexCache(customRegex, compiled);
+            customRegexCache = cache;
         }
-        return pattern.matcher(input).replaceAll("");
+        // A null pattern means this exact regex failed to compile. It is cached too,
+        // so an invalid setting is not recompiled and re-logged for every track.
+        return cache.pattern() == null ? input : cache.pattern().matcher(input).replaceAll("");
     }
 
     public void onSetMetadata(MediaMetadata metadata) {
