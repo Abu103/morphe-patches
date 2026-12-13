@@ -120,7 +120,7 @@ public final class RedditAccounts {
     static String readStringPreference(byte[] data, String key) {
         int[] position = {0};
         while (position[0] < data.length) {
-            readVarint(data, position); // Entry field.
+            if (readVarint(data, position) < 0) return null; // Entry field.
             final int entryLength = readVarint(data, position);
             if (entryLength < 0 || entryLength > data.length - position[0]) return null;
             final int entryEnd = position[0] + entryLength;
@@ -128,7 +128,9 @@ public final class RedditAccounts {
             String entryKey = null;
             String entryValue = null;
             while (position[0] < entryEnd) {
-                final int field = readVarint(data, position) >>> 3;
+                final int fieldTag = readVarint(data, position);
+                if (fieldTag < 0) return null;
+                final int field = fieldTag >>> 3;
                 final int length = readVarint(data, position);
                 final int start = position[0];
                 if (length < 0 || length > entryEnd - start) return null;

@@ -115,6 +115,29 @@ public class RedditAccountsTest {
         assertNull(RedditAccounts.readStringPreference(lengthDelimited(1, entry.toByteArray()), KEY));
     }
 
+    @Test
+    public void returnsNullForOverlongEntryTag() {
+        // Entry content without its outer tag, preceded by an overlong tag varint.
+        // The parser must not resynchronize onto the content and return its value.
+        byte[] keyField = lengthDelimited(1, KEY.getBytes(StandardCharsets.UTF_8));
+        byte[] stringField = lengthDelimited(5, VALUE.getBytes(StandardCharsets.UTF_8));
+        byte[] valueField = lengthDelimited(2, stringField);
+
+        ByteArrayOutputStream entry = new ByteArrayOutputStream();
+        entry.write(keyField, 0, keyField.length);
+        entry.write(valueField, 0, valueField.length);
+
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        for (int i = 0; i < 5; i++) {
+            data.write(0x8A);
+        }
+        writeVarint(data, entry.size());
+        byte[] entryBytes = entry.toByteArray();
+        data.write(entryBytes, 0, entryBytes.length);
+
+        assertNull(RedditAccounts.readStringPreference(data.toByteArray(), KEY));
+    }
+
     private static byte[] preferenceEntry(String key, String value) {
         byte[] keyField = lengthDelimited(1, key.getBytes(StandardCharsets.UTF_8));
         byte[] stringField = lengthDelimited(5, value.getBytes(StandardCharsets.UTF_8));
