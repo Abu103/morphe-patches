@@ -58,6 +58,7 @@ public class BackgroundPlaybackPatch {
     }
 
     private static boolean receiverRegistered;
+    private static boolean observerRegistered;
 
     @Nullable
     private static volatile BackgroundPlaybackSetting backgroundPlaybackSetting;
@@ -91,31 +92,34 @@ public class BackgroundPlaybackPatch {
      * Injection point. Called during app initialization via onCreateHook.
      */
     public static void initialize(VideoInformation.PlaybackController controller) {
-        if (receiverRegistered) {
-            return;
-        }
         try {
-            IntentFilter filter = new IntentFilter();
-            filter.addAction(Intent.ACTION_SCREEN_OFF);
-            filter.addAction(Intent.ACTION_SCREEN_ON);
-            Utils.getContext().registerReceiver(new BroadcastReceiver() {
-                @Override
-                public void onReceive(Context context, Intent intent) {
-                    if (intent != null) {
-                        if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
-                            screenOffSincePlayback = true;
-                            handleScreenOff(context);
-                        } else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
-                            pendingAutoPause = false;
+            // Guard each step separately, so a failure in one step retries only that
+            // step instead of leaking a second receiver or staying dead forever.
+            if (!receiverRegistered) {
+                IntentFilter filter = new IntentFilter();
+                filter.addAction(Intent.ACTION_SCREEN_OFF);
+                filter.addAction(Intent.ACTION_SCREEN_ON);
+                Utils.getContext().registerReceiver(new BroadcastReceiver() {
+                    @Override
+                    public void onReceive(Context context, Intent intent) {
+                        if (intent != null) {
+                            if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                                screenOffSincePlayback = true;
+                                handleScreenOff(context);
+                            } else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
+                                pendingAutoPause = false;
+                            }
                         }
                     }
-                }
-            }, filter);
+                }, filter);
+                receiverRegistered = true;
+            }
 
-            VideoState.getOnChange().addObserver(BackgroundPlaybackPatch::onVideoStateChanged);
-            receiverRegistered = true;
+            if (!observerRegistered) {
+                VideoState.getOnChange().addObserver(BackgroundPlaybackPatch::onVideoStateChanged);
+                observerRegistered = true;
+            }
         } catch (Exception ex) {
-            // Not registered: the next initialize call retries instead of staying dead.
             Logger.printException(() -> "initialize failure", ex);
         }
     }
