@@ -11,12 +11,14 @@ import com.reddit.domain.model.Link;
 
 import java.lang.ref.WeakReference;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import app.morphe.extension.reddit.settings.Settings;
 import app.morphe.extension.shared.Logger;
+import app.morphe.extension.shared.Utils;
 
 /**
  * The home feed data has no flairs. After a feed page is shown, Reddit loads the full posts
@@ -44,9 +46,14 @@ public final class ShowFlairsInHomeFeedPatch {
     private static final int WAITING_POSTS_CLEANUP_SIZE = 500;
 
     /**
+     * Number of posts to keep the flairs of. More than the posts of a feed that are kept loaded.
+     */
+    private static final int MAX_FLAIRS = 1000;
+
+    /**
      * Flair, community, text color and background color, by post id.
      */
-    private static final ConcurrentMap<String, String[]> FLAIRS = new ConcurrentHashMap<>();
+    private static final Map<String, String[]> FLAIRS = Utils.createSizeRestrictedMap(MAX_FLAIRS, true);
     /**
      * Feed posts shown before the flair data was available, by post id.
      */
