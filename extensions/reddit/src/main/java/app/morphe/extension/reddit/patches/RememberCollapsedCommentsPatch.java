@@ -18,6 +18,7 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -100,11 +101,15 @@ public final class RememberCollapsedCommentsPatch {
                     markedComments.put(id, marked);
                 }
                 // This getter can be called repeatedly for the same comment instance.
+                // Also prune references whose comment was already collected.
                 boolean alreadyMarked = false;
-                for (WeakReference<Comment> reference : marked) {
-                    if (reference.get() == comment) {
+                Iterator<WeakReference<Comment>> iterator = marked.iterator();
+                while (iterator.hasNext()) {
+                    Comment markedComment = iterator.next().get();
+                    if (markedComment == null) {
+                        iterator.remove();
+                    } else if (markedComment == comment) {
                         alreadyMarked = true;
-                        break;
                     }
                 }
                 if (!alreadyMarked) {
