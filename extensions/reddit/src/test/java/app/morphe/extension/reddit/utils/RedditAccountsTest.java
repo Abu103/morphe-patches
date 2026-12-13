@@ -69,6 +69,52 @@ public class RedditAccountsTest {
         assertNull(RedditAccounts.readStringPreference(new byte[0], KEY));
     }
 
+    @Test
+    public void returnsNullForLoneTagByte() {
+        assertNull(RedditAccounts.readStringPreference(new byte[]{0x0A}, KEY));
+    }
+
+    @Test
+    public void returnsNullForOversizedInnerFieldLength() {
+        ByteArrayOutputStream entry = new ByteArrayOutputStream();
+        writeVarint(entry, (1 << 3) | 2);
+        writeVarint(entry, Integer.MAX_VALUE);
+        entry.write('a');
+        entry.write('b');
+
+        assertNull(RedditAccounts.readStringPreference(lengthDelimited(1, entry.toByteArray()), KEY));
+    }
+
+    @Test
+    public void returnsNullForZeroLengthValueField() {
+        ByteArrayOutputStream entry = new ByteArrayOutputStream();
+        byte[] keyField = lengthDelimited(1, KEY.getBytes(StandardCharsets.UTF_8));
+        entry.write(keyField, 0, keyField.length);
+        writeVarint(entry, (2 << 3) | 2);
+        writeVarint(entry, 0);
+
+        assertNull(RedditAccounts.readStringPreference(lengthDelimited(1, entry.toByteArray()), KEY));
+    }
+
+    @Test
+    public void returnsNullWhenStringLengthExceedsItsField() {
+        ByteArrayOutputStream valuePayload = new ByteArrayOutputStream();
+        valuePayload.write((5 << 3) | 2);
+        writeVarint(valuePayload, 100);
+        valuePayload.write('a');
+        valuePayload.write('b');
+        byte[] valueField = lengthDelimited(2, valuePayload.toByteArray());
+        byte[] paddingField = lengthDelimited(3, new byte[200]);
+        byte[] keyField = lengthDelimited(1, KEY.getBytes(StandardCharsets.UTF_8));
+
+        ByteArrayOutputStream entry = new ByteArrayOutputStream();
+        entry.write(keyField, 0, keyField.length);
+        entry.write(valueField, 0, valueField.length);
+        entry.write(paddingField, 0, paddingField.length);
+
+        assertNull(RedditAccounts.readStringPreference(lengthDelimited(1, entry.toByteArray()), KEY));
+    }
+
     private static byte[] preferenceEntry(String key, String value) {
         byte[] keyField = lengthDelimited(1, key.getBytes(StandardCharsets.UTF_8));
         byte[] stringField = lengthDelimited(5, value.getBytes(StandardCharsets.UTF_8));
