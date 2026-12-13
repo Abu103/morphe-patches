@@ -9,7 +9,6 @@ package app.morphe.extension.youtube.patches;
 
 import android.content.Intent;
 import android.net.Uri;
-import android.util.DisplayMetrics;
 import android.util.Pair;
 import android.view.View;
 import android.view.ViewGroup;
@@ -88,15 +87,11 @@ public final class OpenChannelOfLiveAvatarPatch {
             }
             // The Live ring object takes up a small portion of the screen and an equivalent
             // height and width, compared to thumbnails or the header channel avatar.
-            // This check will avoid any false positives.
+            // This check will avoid any false positives. The ring measures about 44dp in
+            // portrait and landscape alike, so the same limit applies in both orientations.
             final int width = senderView.getWidth();
             final int height = senderView.getHeight();
-            // The getDisplayMetrics() properties must be retrieved dynamically to avoid false positives when
-            // switching between the inner and outer screens (or vice versa) on foldable devices.
-            DisplayMetrics currentMetrics = Dim.getMetrics();
-            boolean isLandscapeOrTablet = currentMetrics.widthPixels > currentMetrics.heightPixels;
-            int maxAllowedWidth = isLandscapeOrTablet ? Dim.dp40 : Dim.dp48;
-            if (width == 0 || width != height || width > maxAllowedWidth) {
+            if (width == 0 || width != height || width > Dim.dp48) {
                 return false;
             }
 
