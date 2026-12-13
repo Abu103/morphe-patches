@@ -18,6 +18,7 @@ import androidx.annotation.Nullable;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
 
 import app.morphe.extension.music.patches.scrobbling.lastfm.LastFM;
 import app.morphe.extension.music.patches.scrobbling.listenbrainz.ListenBrainz;
@@ -41,6 +42,9 @@ public class ScrobbleManager {
         }
         return instance;
     }
+
+    private static volatile Pattern customRegexPattern;
+    private static volatile String customRegexSource;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -145,12 +149,19 @@ public class ScrobbleManager {
     private static String applyCustomRegex(String input) {
         String customRegex = Settings.SCROBBLING_CUSTOM_REGEX.get();
         if (customRegex.isBlank()) return input;
-        try {
-            return input.replaceAll(customRegex, "");
-        } catch (Exception ex) {
-            Logger.printException(() -> "Error applying custom regex: " + customRegex, ex);
-            return input;
+
+        Pattern pattern = customRegexPattern;
+        if (pattern == null || !customRegex.equals(customRegexSource)) {
+            try {
+                pattern = Pattern.compile(customRegex);
+            } catch (Exception ex) {
+                Logger.printException(() -> "Error applying custom regex: " + customRegex, ex);
+                return input;
+            }
+            customRegexPattern = pattern;
+            customRegexSource = customRegex;
         }
+        return pattern.matcher(input).replaceAll("");
     }
 
     public void onSetMetadata(MediaMetadata metadata) {
