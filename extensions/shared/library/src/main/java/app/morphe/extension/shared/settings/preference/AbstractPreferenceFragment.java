@@ -62,6 +62,9 @@ import org.json.JSONObject;
 
 import java.io.BufferedWriter;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -274,6 +277,7 @@ public abstract class AbstractPreferenceFragment extends PreferenceFragment {
     private static final int WRITE_TEXT_REQUEST_CODE = 45;
     private static final int READ_TEXT_REQUEST_CODE = 46;
     private static final int PICK_FOLDER_REQUEST_CODE = 47;
+    private static final String PENDING_EXPORT_CACHE_FILE = "morphe_pending_export.txt";
 
     /**
      * Any file can be picked for import, and a larger file is rejected instead of running out of memory.
@@ -289,10 +293,16 @@ public abstract class AbstractPreferenceFragment extends PreferenceFragment {
      */
     private static final int SETTINGS_CLIPBOARD_MAX_LENGTH = 20_000;
 
-    private Collection<String> pendingLinesToExport = null;
-    private Consumer<Boolean> pendingTextExportResult = null;
-    private Consumer<String> pendingTextImportResult = null;
-    private Consumer<Uri> pendingFolderResult = null;
+    /**
+     * Picker operations pending while a system picker is in front. Static because the
+     * settings fragment can be recreated while the picker is showing (configuration
+     * change or low memory), which would otherwise drop the pending operation.
+     * Export lines are additionally cached to disk (see {@link #cachePendingExport}).
+     */
+    private static Collection<String> pendingLinesToExport = null;
+    private static Consumer<Boolean> pendingTextExportResult = null;
+    private static Consumer<String> pendingTextImportResult = null;
+    private static Consumer<Uri> pendingFolderResult = null;
 
     private EditText currentImportExportEditText;
     private Dialog currentImportExportDialog = null;
@@ -686,6 +696,7 @@ public abstract class AbstractPreferenceFragment extends PreferenceFragment {
         try {
             pendingLinesToExport = lines;
             pendingTextExportResult = onResult;
+            cachePendingExport(lines);
 
             Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -733,33 +744,80 @@ public abstract class AbstractPreferenceFragment extends PreferenceFragment {
         }
     }
 
+    @Nullable
+    private File pendingExportCacheFile() {
+        Context context = getContext();
+        return context == null ? null : new File(context.getCacheDir(), PENDING_EXPORT_CACHE_FILE);
+    }
+
+    /**
+     * Persists export lines to the cache file, so the export still happens if the
+     * process dies while the picker is showing. A failure here only loses that
+     * fallback; the in-memory lines are still used on the normal path.
+     */
+    private void cachePendingExport(Collection<String> lines) {
+        File cacheFile = pendingExportCacheFile();
+        if (cacheFile == null) return;
+        try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(
+                new FileOutputStream(cacheFile), StandardCharsets.UTF_8))) {
+            boolean first = true;
+            for (String line : lines) {
+                if (!first) {
+                    writer.newLine();
+                }
+                writer.write(line);
+                first = false;
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "Could not cache the pending export", ex);
+        }
+    }
+
     private void saveTextToUri(Uri uri) {
-        if (pendingTextExportResult == null || pendingLinesToExport == null) return;
+        Collection<String> lines = pendingLinesToExport;
+        Consumer<Boolean> resultConsumer = pendingTextExportResult;
+        File cacheFile = pendingExportCacheFile();
+        boolean hasCachedLines = cacheFile != null && cacheFile.isFile();
+        if (lines == null && !hasCachedLines) return;
 
         boolean success = false;
-        try (OutputStream out = getContext().getContentResolver().openOutputStream(uri, "rwt");
-             BufferedWriter writer = out != null
-                     ? new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8))
-                     : null) {
-            if (writer != null) {
-                boolean first = true;
-                for (String line : pendingLinesToExport) {
-                    if (!first) {
-                        writer.newLine();
+        try (OutputStream out = getContext().getContentResolver().openOutputStream(uri, "rwt")) {
+            if (out != null) {
+                if (lines != null) {
+                    try (BufferedWriter writer = new BufferedWriter(
+                            new OutputStreamWriter(out, StandardCharsets.UTF_8))) {
+                        boolean first = true;
+                        for (String line : lines) {
+                            if (!first) {
+                                writer.newLine();
+                            }
+                            writer.write(line);
+                            first = false;
+                        }
+                        writer.flush();
                     }
-                    writer.write(line);
-                    first = false;
+                } else {
+                    // The process died while the picker was showing and only the
+                    // cached lines survived. The result consumer is gone with it,
+                    // but the picked file still gets the export content.
+                    try (InputStream in = new FileInputStream(cacheFile)) {
+                        byte[] buffer = new byte[8192];
+                        int read;
+                        while ((read = in.read(buffer)) != -1) {
+                            out.write(buffer, 0, read);
+                        }
+                    }
                 }
-                writer.flush();
                 success = true;
             }
         } catch (Exception ex) {
             Logger.printException(() -> "saveTextToUri failure", ex);
         }
 
-        pendingTextExportResult.accept(success);
         pendingLinesToExport = null;
         pendingTextExportResult = null;
+        if (cacheFile != null) Utils.deleteQuietly(cacheFile);
+        if (resultConsumer != null) resultConsumer.accept(success);
     }
 
     private void readTextFromUri(Uri uri) {
