@@ -138,6 +138,25 @@ public class RedditAccountsTest {
         assertNull(RedditAccounts.readStringPreference(data.toByteArray(), KEY));
     }
 
+    @Test
+    public void returnsNullForOverlongFieldTag() {
+        // An overlong tag as the first field tag inside an entry, then a zero byte
+        // and the valid fields. The parser must not resynchronize onto them.
+        byte[] keyField = lengthDelimited(1, KEY.getBytes(StandardCharsets.UTF_8));
+        byte[] stringField = lengthDelimited(5, VALUE.getBytes(StandardCharsets.UTF_8));
+        byte[] valueField = lengthDelimited(2, stringField);
+
+        ByteArrayOutputStream entry = new ByteArrayOutputStream();
+        for (int i = 0; i < 5; i++) {
+            entry.write(0x8A);
+        }
+        entry.write(0);
+        entry.write(keyField, 0, keyField.length);
+        entry.write(valueField, 0, valueField.length);
+
+        assertNull(RedditAccounts.readStringPreference(lengthDelimited(1, entry.toByteArray()), KEY));
+    }
+
     private static byte[] preferenceEntry(String key, String value) {
         byte[] keyField = lengthDelimited(1, key.getBytes(StandardCharsets.UTF_8));
         byte[] stringField = lengthDelimited(5, value.getBytes(StandardCharsets.UTF_8));
