@@ -109,20 +109,21 @@ public class CustomSeekbarThumbPreference extends Preference {
 
             // Copying and decoding the picked file can block, so import off the main
             // thread. The fixed temp file also means only one import may run at a time.
+            boolean submitted = false;
             try {
                 Utils.runOnBackgroundThread(() -> {
                     String fileName = null;
                     boolean imported = false;
                     boolean failed = false;
                     try {
-                        fileName = CustomFontFilePreference.getFileName(appContext, uri);
-                        imported = fileName != null
-                                && CustomSeekbarThumbPatch.importThumbFile(appContext, uri);
-                    } catch (Exception ex) {
-                        Logger.printException(() -> "handleActivityResult failure", ex);
-                        failed = true;
-                    }
-                    try {
+                        try {
+                            fileName = CustomFontFilePreference.getFileName(appContext, uri);
+                            imported = fileName != null
+                                    && CustomSeekbarThumbPatch.importThumbFile(appContext, uri);
+                        } catch (Exception ex) {
+                            Logger.printException(() -> "handleActivityResult failure", ex);
+                            failed = true;
+                        }
                         if (!failed) {
                             final String importedFileName = fileName;
                             final boolean wasImported = imported;
@@ -144,13 +145,14 @@ public class CustomSeekbarThumbPreference extends Preference {
                         }
                     } finally {
                         // Release only after the result callback is queued, so a second
-                        // pick can never apply its result before this one.
+                        // pick can never apply its result before this one. Also covers
+                        // failures that are not Exceptions (e.g. out of memory decoding).
                         IMPORTING.set(false);
                     }
                 });
-            } catch (Exception ex) {
-                IMPORTING.set(false);
-                throw ex;
+                submitted = true;
+            } finally {
+                if (!submitted) IMPORTING.set(false);
             }
         } catch (Exception ex) {
             Logger.printException(() -> "handleActivityResult failure", ex);
