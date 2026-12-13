@@ -113,10 +113,10 @@ public class BackgroundPlaybackPatch {
             }, filter);
 
             VideoState.getOnChange().addObserver(BackgroundPlaybackPatch::onVideoStateChanged);
-        } catch (Exception ex) {
-            Logger.printException(() -> "initialize failure", ex);
-        } finally {
             receiverRegistered = true;
+        } catch (Exception ex) {
+            // Not registered: the next initialize call retries instead of staying dead.
+            Logger.printException(() -> "initialize failure", ex);
         }
     }
 
