@@ -55,6 +55,7 @@ public final class ImportedLyricsStore {
             return null;
         }
 
+        File tempFile = null;
         try (InputStream in = context.getContentResolver().openInputStream(uri)) {
             if (in == null) {
                 Logger.printInfo(() -> "Could not open the TTML file: " + uri);
@@ -74,7 +75,7 @@ public final class ImportedLyricsStore {
             }
             // Write to a temp file and rename over the target, so a failure mid-write
             // cannot destroy lyrics imported earlier.
-            File tempFile = new File(file.getParentFile(), file.getName() + ".tmp");
+            tempFile = new File(file.getParentFile(), file.getName() + ".tmp");
             try (FileOutputStream out = new FileOutputStream(tempFile)) {
                 out.write(ttml.getBytes(StandardCharsets.UTF_8));
             }
@@ -87,6 +88,8 @@ public final class ImportedLyricsStore {
         } catch (Exception ex) {
             Logger.printException(() -> "importFile failure", ex);
             return null;
+        } finally {
+            if (tempFile != null) Utils.deleteQuietly(tempFile);
         }
     }
 
@@ -101,7 +104,7 @@ public final class ImportedLyricsStore {
             return null;
         }
         File file = fileFor(videoId);
-        if (file == null || !file.isFile()) {
+        if (file == null || !file.isFile() || file.length() > MAX_TTML_BYTES) {
             return null;
         }
         try {
