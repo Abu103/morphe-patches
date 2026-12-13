@@ -10,6 +10,7 @@ package app.morphe.extension.reddit.patches;
 import com.reddit.domain.model.Link;
 
 import java.lang.ref.WeakReference;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -53,7 +54,8 @@ public final class ShowFlairsInHomeFeedPatch {
     /**
      * Flair, community, text color and background color, by post id.
      */
-    private static final Map<String, String[]> FLAIRS = Utils.createSizeRestrictedMap(MAX_FLAIRS, true);
+    private static final Map<String, String[]> FLAIRS
+            = Collections.synchronizedMap(Utils.createSizeRestrictedMap(MAX_FLAIRS, true));
     /**
      * Feed posts shown before the flair data was available, by post id.
      */
