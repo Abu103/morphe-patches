@@ -99,7 +99,17 @@ public final class RememberCollapsedCommentsPatch {
                     marked = new ArrayList<>(1);
                     markedComments.put(id, marked);
                 }
-                marked.add(new WeakReference<>(comment));
+                // This getter can be called repeatedly for the same comment instance.
+                boolean alreadyMarked = false;
+                for (WeakReference<Comment> reference : marked) {
+                    if (reference.get() == comment) {
+                        alreadyMarked = true;
+                        break;
+                    }
+                }
+                if (!alreadyMarked) {
+                    marked.add(new WeakReference<>(comment));
+                }
             }
             return true;
         } catch (Exception ex) {
