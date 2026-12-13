@@ -21,7 +21,6 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -136,19 +135,19 @@ public class Requester {
      * Parse the {@link HttpURLConnection}, and closes the underlying InputStream.
      */
     private static String parseInputStreamAndClose(InputStream inputStream) throws IOException {
-        try (InputStreamReader reader = new InputStreamReader(inputStream, StandardCharsets.UTF_8)) {
-            StringBuilder sb = new StringBuilder();
-            char[] buffer = new char[1024];
+        try (InputStream in = inputStream) {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
             int read;
             int count = 0;
-            while ((read = reader.read(buffer)) != -1) {
+            while ((read = in.read(buffer)) != -1) {
                 count += read;
                 if (count > MAX_RESPONSE_BYTES) {
                     throw new IOException("Response too large");
                 }
-                sb.append(buffer, 0, read);
+                bytes.write(buffer, 0, read);
             }
-            return sb.toString();
+            return bytes.toString(StandardCharsets.UTF_8.name());
         }
     }
 
@@ -169,9 +168,11 @@ public class Requester {
      * @see #parseString(HttpURLConnection)
      */
     public static String parseStringAndDisconnect(HttpURLConnection connection) throws IOException {
-        String result = parseString(connection);
-        connection.disconnect();
-        return result;
+        try {
+            return parseString(connection);
+        } finally {
+            connection.disconnect();
+        }
     }
 
     /**
@@ -216,9 +217,11 @@ public class Requester {
      * @see #parseErrorString(HttpURLConnection)
      */
     public static String parseErrorStringAndDisconnect(HttpURLConnection connection) throws IOException {
-        String result = parseErrorString(connection);
-        connection.disconnect();
-        return result;
+        try {
+            return parseErrorString(connection);
+        } finally {
+            connection.disconnect();
+        }
     }
 
     /**
@@ -238,9 +241,11 @@ public class Requester {
      * @see #parseJSONObject(HttpURLConnection)
      */
     public static JSONObject parseJSONObjectAndDisconnect(HttpURLConnection connection) throws JSONException, IOException {
-        JSONObject object = parseJSONObject(connection);
-        connection.disconnect();
-        return object;
+        try {
+            return parseJSONObject(connection);
+        } finally {
+            connection.disconnect();
+        }
     }
 
     /**
