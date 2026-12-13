@@ -96,6 +96,9 @@ public final class OpenChannelOfLiveAvatarPatch {
             DisplayMetrics currentMetrics = Dim.getMetrics();
             boolean isLandscapeOrTablet = currentMetrics.widthPixels > currentMetrics.heightPixels;
             int maxAllowedWidth = isLandscapeOrTablet ? Dim.dp40 : Dim.dp48;
+            Logger.printDebug(() -> "Live Avatar senderView size: " + width + "x" + height
+                    + " maxAllowed: " + maxAllowedWidth + " landscape: " + isLandscapeOrTablet
+                    + " metrics: " + currentMetrics.widthPixels + "x" + currentMetrics.heightPixels);
             if (width == 0 || width != height || width > maxAllowedWidth) {
                 return false;
             }
