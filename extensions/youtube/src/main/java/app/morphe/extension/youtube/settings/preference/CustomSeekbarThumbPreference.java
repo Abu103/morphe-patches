@@ -105,7 +105,10 @@ public class CustomSeekbarThumbPreference extends Preference {
 
             Uri uri = data.getData();
             Context appContext = context.getApplicationContext();
-            if (!IMPORTING.compareAndSet(false, true)) return;
+            if (!IMPORTING.compareAndSet(false, true)) {
+                Utils.showToastLong(str("morphe_custom_seekbar_thumb_import_in_progress"));
+                return;
+            }
 
             // Copying and decoding the picked file can block, so import off the main
             // thread. The fixed temp file also means only one import may run at a time.
