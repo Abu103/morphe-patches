@@ -75,7 +75,8 @@ public final class ImportedLyricsStore {
             }
             // Write to a temp file and rename over the target, so a failure mid-write
             // cannot destroy lyrics imported earlier.
-            tempFile = new File(file.getParentFile(), file.getName() + ".tmp");
+            // Unique per call, so overlapping imports for the same song cannot corrupt each other.
+            tempFile = new File(file.getParentFile(), file.getName() + "." + System.nanoTime() + ".tmp");
             try (FileOutputStream out = new FileOutputStream(tempFile)) {
                 out.write(ttml.getBytes(StandardCharsets.UTF_8));
             }
