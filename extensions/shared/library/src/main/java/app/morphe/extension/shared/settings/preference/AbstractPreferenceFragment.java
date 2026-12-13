@@ -662,10 +662,15 @@ public abstract class AbstractPreferenceFragment extends PreferenceFragment {
                 return;
             }
 
-            if (currentImportExportEditText != null) {
-                currentImportExportEditText.setText(text);
+            // The fragment may have been recreated while the picker was showing.
+            // Stage the text on the current instance, not the one that launched it.
+            AbstractPreferenceFragment current = instance.get();
+            if (current != null && current.currentImportExportEditText != null) {
+                current.currentImportExportEditText.setText(text);
                 showLocalizedToast("morphe_settings_import_file_success",
                         "Settings imported successfully, tap Save to apply");
+            } else if (current != null) {
+                current.importSettingsText(text);
             } else {
                 importSettingsText(text);
             }
@@ -704,6 +709,10 @@ public abstract class AbstractPreferenceFragment extends PreferenceFragment {
             intent.putExtra(Intent.EXTRA_TITLE, fileName);
             startActivityForResult(intent, WRITE_TEXT_REQUEST_CODE);
         } catch (Exception ex) {
+            pendingLinesToExport = null;
+            pendingTextExportResult = null;
+            File cacheFile = pendingExportCacheFile();
+            if (cacheFile != null) Utils.deleteQuietly(cacheFile);
             Logger.printException(() -> "exportLinesActivity failure", ex);
         }
     }
@@ -724,6 +733,7 @@ public abstract class AbstractPreferenceFragment extends PreferenceFragment {
             intent.setType("*/*");
             startActivityForResult(intent, READ_TEXT_REQUEST_CODE);
         } catch (Exception ex) {
+            pendingTextImportResult = null;
             Logger.printException(() -> "importTextActivity failure", ex);
         }
     }
@@ -740,6 +750,7 @@ public abstract class AbstractPreferenceFragment extends PreferenceFragment {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             startActivityForResult(intent, PICK_FOLDER_REQUEST_CODE);
         } catch (Exception ex) {
+            pendingFolderResult = null;
             Logger.printException(() -> "pickFolderActivity failure", ex);
         }
     }
@@ -758,18 +769,32 @@ public abstract class AbstractPreferenceFragment extends PreferenceFragment {
     private void cachePendingExport(Collection<String> lines) {
         File cacheFile = pendingExportCacheFile();
         if (cacheFile == null) return;
+        // Write to a temp file and rename only after a successful close, so a failed
+        // or partial cache write can never be streamed later as a complete export.
+        File tempFile = new File(cacheFile.getParentFile(), cacheFile.getName() + ".tmp");
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(
-                new FileOutputStream(cacheFile), StandardCharsets.UTF_8))) {
-            boolean first = true;
-            for (String line : lines) {
-                if (!first) {
-                    writer.newLine();
-                }
-                writer.write(line);
-                first = false;
-            }
+                new FileOutputStream(tempFile), StandardCharsets.UTF_8))) {
+            writeLines(writer, lines);
         } catch (Exception ex) {
             Logger.printException(() -> "Could not cache the pending export", ex);
+            Utils.deleteQuietly(tempFile);
+            Utils.deleteQuietly(cacheFile);
+            return;
+        }
+        if (!tempFile.renameTo(cacheFile)) {
+            Utils.deleteQuietly(tempFile);
+            Utils.deleteQuietly(cacheFile);
+        }
+    }
+
+    private static void writeLines(BufferedWriter writer, Collection<String> lines) throws IOException {
+        boolean first = true;
+        for (String line : lines) {
+            if (!first) {
+                writer.newLine();
+            }
+            writer.write(line);
+            first = false;
         }
     }
 
@@ -786,14 +811,7 @@ public abstract class AbstractPreferenceFragment extends PreferenceFragment {
                 if (lines != null) {
                     try (BufferedWriter writer = new BufferedWriter(
                             new OutputStreamWriter(out, StandardCharsets.UTF_8))) {
-                        boolean first = true;
-                        for (String line : lines) {
-                            if (!first) {
-                                writer.newLine();
-                            }
-                            writer.write(line);
-                            first = false;
-                        }
+                        writeLines(writer, lines);
                         writer.flush();
                     }
                 } else {
@@ -1100,13 +1118,29 @@ public abstract class AbstractPreferenceFragment extends PreferenceFragment {
     @Override
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == WRITE_TEXT_REQUEST_CODE && resultCode == Activity.RESULT_OK && data != null) {
-            saveTextToUri(data.getData());
-        } else if (requestCode == READ_TEXT_REQUEST_CODE && resultCode == Activity.RESULT_OK && data != null) {
-            readTextFromUri(data.getData());
-        } else if (requestCode == PICK_FOLDER_REQUEST_CODE && resultCode == Activity.RESULT_OK && data != null
-                && data.getData() != null && pendingFolderResult != null) {
-            pendingFolderResult.accept(data.getData());
+        if (requestCode == WRITE_TEXT_REQUEST_CODE) {
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                saveTextToUri(data.getData());
+            } else {
+                // Picker cancelled: drop the pending export instead of retaining it.
+                pendingLinesToExport = null;
+                pendingTextExportResult = null;
+                File cacheFile = pendingExportCacheFile();
+                if (cacheFile != null) Utils.deleteQuietly(cacheFile);
+            }
+        } else if (requestCode == READ_TEXT_REQUEST_CODE) {
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                readTextFromUri(data.getData());
+            } else {
+                pendingTextImportResult = null;
+            }
+        } else if (requestCode == PICK_FOLDER_REQUEST_CODE) {
+            Consumer<Uri> folderResult = pendingFolderResult;
+            pendingFolderResult = null;
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null
+                    && folderResult != null) {
+                folderResult.accept(data.getData());
+            }
         }
     }
 
