@@ -33,9 +33,9 @@ import androidx.annotation.Nullable;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
@@ -55,6 +55,7 @@ public final class CustomSeekbarThumbPatch {
 
     private static final String THUMB_FILE_NAME = "morphe_custom_seekbar_thumb";
     private static final String TEMP_THUMB_FILE_NAME = "morphe_custom_seekbar_thumb.tmp";
+    private static final int MAX_THUMB_BYTES = 48 * 1024 * 1024;
 
     /**
      * Largest width and height of the thumb.
@@ -403,7 +404,16 @@ public final class CustomSeekbarThumbPatch {
                 if (in == null) {
                     return false;
                 }
-                Files.copy(in, tempFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                // Provider-reported types and sizes are not trusted, so bound the copy itself.
+                try (OutputStream out = Files.newOutputStream(tempFile.toPath())) {
+                    byte[] buffer = new byte[8192];
+                    int count = 0;
+                    for (int n; (n = in.read(buffer)) != -1; ) {
+                        if (n > MAX_THUMB_BYTES - count) throw new IOException("Thumb file too large");
+                        out.write(buffer, 0, n);
+                        count += n;
+                    }
+                }
             }
 
             if (decodeThumb(tempFile) == null) {

@@ -101,20 +101,31 @@ public class CustomSeekbarThumbPreference extends Preference {
             }
 
             Uri uri = data.getData();
-            String fileName = CustomFontFilePreference.getFileName(context, uri);
-            if (fileName == null || !CustomSeekbarThumbPatch.importThumbFile(context, uri)) {
-                Utils.showToastLong(str("morphe_custom_seekbar_thumb_file_invalid"));
-                return;
-            }
+            // Copying and decoding the picked file can block, so import off the main thread.
+            Utils.runOnBackgroundThread(() -> {
+                try {
+                    String fileName = CustomFontFilePreference.getFileName(context, uri);
+                    boolean imported = fileName != null
+                            && CustomSeekbarThumbPatch.importThumbFile(context, uri);
+                    Utils.runOnMainThreadNowOrLater(() -> {
+                        if (!imported) {
+                            Utils.showToastLong(str("morphe_custom_seekbar_thumb_file_invalid"));
+                            return;
+                        }
 
-            Settings.CUSTOM_SEEKBAR_THUMB_FILE.save(fileName);
+                        Settings.CUSTOM_SEEKBAR_THUMB_FILE.save(fileName);
 
-            CustomSeekbarThumbPreference preference = shownPreference.get();
-            if (preference != null) {
-                preference.updateSummary();
-            }
+                        CustomSeekbarThumbPreference preference = shownPreference.get();
+                        if (preference != null) {
+                            preference.updateSummary();
+                        }
 
-            CustomSeekbarThumbPatch.reloadThumb();
+                        CustomSeekbarThumbPatch.reloadThumb();
+                    });
+                } catch (Exception ex) {
+                    Logger.printException(() -> "handleActivityResult failure", ex);
+                }
+            });
         } catch (Exception ex) {
             Logger.printException(() -> "handleActivityResult failure", ex);
         }
