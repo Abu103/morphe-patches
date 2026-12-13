@@ -95,7 +95,10 @@ public class LoopVideoPatch {
             return;
         }
 
-        final long triggerMs = rangeEndIsVideoEnd ? rangeEndMs - END_SCREEN_BUFFER_MS : rangeEndMs;
+        // Never trigger before the range starts. On very short ranges ending at the
+        // video end, the end buffer alone would put the trigger before the start.
+        final long triggerMs = Math.max(rangeStartMs,
+                rangeEndIsVideoEnd ? rangeEndMs - END_SCREEN_BUFFER_MS : rangeEndMs);
         if (time < triggerMs) return;
 
         final long now = System.currentTimeMillis();
