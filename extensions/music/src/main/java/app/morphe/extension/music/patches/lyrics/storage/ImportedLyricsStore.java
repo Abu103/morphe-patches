@@ -36,6 +36,8 @@ public final class ImportedLyricsStore {
 
     private static final String EXTENSION = ".ttml";
 
+    private static final int MAX_TTML_BYTES = 10 * 1024 * 1024;
+
     private ImportedLyricsStore() {
     }
 
@@ -70,8 +72,16 @@ public final class ImportedLyricsStore {
                 Logger.printInfo(() -> "The imported lyrics directory is not available");
                 return null;
             }
-            try (FileOutputStream out = new FileOutputStream(file)) {
+            // Write to a temp file and rename over the target, so a failure mid-write
+            // cannot destroy lyrics imported earlier.
+            File tempFile = new File(file.getParentFile(), file.getName() + ".tmp");
+            try (FileOutputStream out = new FileOutputStream(tempFile)) {
                 out.write(ttml.getBytes(StandardCharsets.UTF_8));
+            }
+            if (!tempFile.renameTo(file)) {
+                Utils.deleteQuietly(tempFile);
+                Logger.printInfo(() -> "Could not save the imported TTML file: " + file);
+                return null;
             }
             return parsed;
         } catch (Exception ex) {
@@ -118,7 +128,10 @@ public final class ImportedLyricsStore {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buffer = new byte[8192];
         int read;
+        int count = 0;
         while ((read = in.read(buffer)) != -1) {
+            count += read;
+            if (count > MAX_TTML_BYTES) throw new IOException("TTML file too large");
             out.write(buffer, 0, read);
         }
         return out.toString(StandardCharsets.UTF_8.name());
