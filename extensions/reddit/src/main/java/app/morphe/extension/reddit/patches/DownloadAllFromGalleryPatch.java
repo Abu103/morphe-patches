@@ -247,7 +247,7 @@ public final class DownloadAllFromGalleryPatch {
      */
     private static void saveItem(ContentResolver resolver, Link post, String url, int itemNumber) throws IOException {
         HttpURLConnection conn = PostMedia.openConnection(url);
-        Uri itemUri;
+        Uri itemUri = null;
         boolean saved = false;
         try {
             String contentType = PostMedia.getContentType(conn);
@@ -290,6 +290,10 @@ public final class DownloadAllFromGalleryPatch {
                 published.put(MediaStore.MediaColumns.IS_PENDING, 0);
                 resolver.update(itemUri, published, null, null);
             }
+        } catch (IOException | RuntimeException ex) {
+            // Do not leave a partial or still-pending file behind.
+            if (itemUri != null) deleteItem(resolver, itemUri);
+            throw ex;
         } finally {
             conn.disconnect();
         }
