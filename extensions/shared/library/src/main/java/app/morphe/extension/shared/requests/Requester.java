@@ -38,6 +38,12 @@ public class Requester {
     public static final int HTTP_STATUS_CODE_SUCCESS = 200;
 
     /**
+     * Largest response body read into memory. Every caller parses the whole body, and
+     * an unbounded or endless body would otherwise exhaust the heap.
+     */
+    private static final int MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+    /**
      * Response code when the request is malformed or has invalid parameters.
      */
     public static final int HTTP_STATUS_CODE_BAD_REQUEST = 400;
@@ -134,7 +140,12 @@ public class Requester {
             StringBuilder sb = new StringBuilder();
             char[] buffer = new char[1024];
             int read;
+            int count = 0;
             while ((read = reader.read(buffer)) != -1) {
+                count += read;
+                if (count > MAX_RESPONSE_BYTES) {
+                    throw new IOException("Response too large");
+                }
                 sb.append(buffer, 0, read);
             }
             return sb.toString();
@@ -172,7 +183,12 @@ public class Requester {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             byte[] buffer = new byte[8192];
             int read;
+            int count = 0;
             while ((read = inputStream.read(buffer)) > 0) {
+                count += read;
+                if (count > MAX_RESPONSE_BYTES) {
+                    throw new IOException("Response too large");
+                }
                 bytes.write(buffer, 0, read);
             }
             return bytes.toByteArray();
