@@ -28,12 +28,6 @@ public final class RegexFilters {
 
     private static final int PATTERN_FLAGS = Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
 
-    /**
-     * Most text matched against. A catastrophic user pattern can backtrack
-     * exponentially on long texts and freeze the feed.
-     */
-    private static final int MAX_MATCHED_CHARS = 10_000;
-
     private final StringSetting setting;
 
     private volatile Filters filters = new Filters("", List.of());
@@ -92,10 +86,8 @@ public final class RegexFilters {
     public static boolean matches(List<Pattern> patterns, @Nullable String text) {
         if (text == null || text.isEmpty()) return false;
 
-        String boundedText = text.length() > MAX_MATCHED_CHARS
-                ? text.substring(0, MAX_MATCHED_CHARS) : text;
         for (Pattern pattern : patterns) {
-            if (pattern.matcher(boundedText).find()) {
+            if (pattern.matcher(text).find()) {
                 return true;
             }
         }
