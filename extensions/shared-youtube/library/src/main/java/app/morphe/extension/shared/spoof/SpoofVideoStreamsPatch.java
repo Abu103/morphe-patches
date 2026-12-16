@@ -29,10 +29,13 @@ import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
@@ -615,6 +618,8 @@ public class SpoofVideoStreamsPatch {
      */
     @Nullable
     public static byte[] getPlayerConfig(String videoId, @Nullable byte[] appPlayerConfig) {
+        // Temporary diagnostic for issue #6310, log only, remove with the fix.
+        logNativePlayerConfigDiag(videoId, appPlayerConfig);
         if (SPOOF_VIDEO_STREAMS) {
             try {
                 StreamingDataRequest request = StreamingDataRequest.getRequestForVideoId(videoId);
@@ -640,6 +645,51 @@ public class SpoofVideoStreamsPatch {
         }
 
         return null;
+    }
+
+    /** Video ids the temporary diagnostic of issue #6310 has logged already. */
+    private static final Set<String> DIAG_LOGGED_VIDEO_IDS =
+            Collections.newSetFromMap(new ConcurrentHashMap<>());
+
+    /** How many bytes of a player config the diagnostics log as hex. */
+    private static final int DIAG_HEX_LIMIT = 1024;
+
+    /**
+     * Temporary diagnostic for issue #6310, log only, remove with the fix.
+     * Logs the player config of the app response of a video once per video id.
+     */
+    private static void logNativePlayerConfigDiag(String videoId, @Nullable byte[] appPlayerConfig) {
+        try {
+            Logger.printDebug(() -> {
+                if (videoId == null || !DIAG_LOGGED_VIDEO_IDS.add(videoId)) {
+                    return null;
+                }
+                if (appPlayerConfig == null) {
+                    return "[6310-diag] native playerConfig: none, video: " + videoId;
+                }
+                return "[6310-diag] native playerConfig: " + appPlayerConfig.length
+                        + " bytes, hex: " + hexOf(appPlayerConfig);
+            });
+        } catch (Throwable ignored) {
+            // Diagnostics never throw.
+        }
+    }
+
+    /**
+     * Temporary diagnostic for issue #6310, log only, remove with the fix.
+     * Hex of at most {@link #DIAG_HEX_LIMIT} bytes, so one logcat line stays under its length limit.
+     */
+    private static String hexOf(byte[] bytes) {
+        final int limit = Math.min(bytes.length, DIAG_HEX_LIMIT);
+        final StringBuilder builder = new StringBuilder(limit * 2 + 3);
+        for (int i = 0; i < limit; i++) {
+            builder.append(Character.forDigit((bytes[i] >> 4) & 0xF, 16));
+            builder.append(Character.forDigit(bytes[i] & 0xF, 16));
+        }
+        if (bytes.length > limit) {
+            builder.append("...");
+        }
+        return builder.toString();
     }
 
     /**

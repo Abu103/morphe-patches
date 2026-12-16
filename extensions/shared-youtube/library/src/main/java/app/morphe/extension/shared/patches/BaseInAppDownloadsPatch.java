@@ -722,6 +722,9 @@ public class BaseInAppDownloadsPatch {
             OfflinePlayerConfig playerConfig = original.hasPlayerConfig()
                     ? original.getPlayerConfig()
                     : builder.getPlayerConfig();
+            // Temporary diagnostic for issue #6310, log only, remove with the fix.
+            logPlayerConfigDiag("declined", videoId, original.hasPlayerConfig(), original.getPlayerConfig());
+            logPlayerConfigDiag("fetched", videoId, builder.hasPlayerConfig(), builder.getPlayerConfig());
             PlayerGestureConfig.Builder gestures = playerConfig.getPlayerGestureConfig().toBuilder();
             if (!gestures.hasDownAndOutPortraitAllowed()) {
                 gestures.setDownAndOutPortraitAllowed(true);
@@ -734,6 +737,7 @@ public class BaseInAppDownloadsPatch {
                     .setExoPlayerConfig(playerConfig.getExoPlayerConfig().toBuilder()
                             .setUseExoPlayer(true)
                             .setEnableVariableSpeedPlayback(true)));
+            logPlayerConfigDiag("saved", videoId, builder.hasPlayerConfig(), builder.getPlayerConfig());
 
             SponsorBlockOfflineStorage.fetchAndSaveSegments(videoId);
 
@@ -746,6 +750,55 @@ public class BaseInAppDownloadsPatch {
             return null;
         }
     }
+
+    /**
+     * Temporary diagnostic for issue #6310, log only, remove with the fix.
+     * Logs one player config under its label, with its byte length and hex.
+     */
+    private static void logPlayerConfigDiag(String label, String videoId, boolean hasPlayerConfig,
+                                            @Nullable OfflinePlayerConfig playerConfig) {
+        try {
+            if (!hasPlayerConfig || playerConfig == null) {
+                logDiag(label + " playerConfig: none, video: " + videoId);
+                return;
+            }
+            byte[] bytes = playerConfig.toByteArray();
+            logDiag(label + " playerConfig: " + bytes.length + " bytes, hex: " + hexOf(bytes));
+        } catch (Throwable ignored) {
+            // Diagnostics never throw.
+        }
+    }
+
+    /**
+     * Temporary diagnostic for issue #6310, log only, remove with the fix.
+     */
+    private static void logDiag(String message) {
+        try {
+            Logger.printDebug(() -> "[6310-diag] " + message);
+        } catch (Throwable ignored) {
+            // Diagnostics never throw.
+        }
+    }
+
+    /**
+     * Temporary diagnostic for issue #6310, log only, remove with the fix.
+     * Hex of at most {@link #DIAG_HEX_LIMIT} bytes, so one logcat line stays under its length limit.
+     */
+    private static String hexOf(byte[] bytes) {
+        final int limit = Math.min(bytes.length, DIAG_HEX_LIMIT);
+        final StringBuilder builder = new StringBuilder(limit * 2 + 3);
+        for (int i = 0; i < limit; i++) {
+            builder.append(Character.forDigit((bytes[i] >> 4) & 0xF, 16));
+            builder.append(Character.forDigit(bytes[i] & 0xF, 16));
+        }
+        if (bytes.length > limit) {
+            builder.append("...");
+        }
+        return builder.toString();
+    }
+
+    /** How many bytes of a player config the diagnostics log as hex. */
+    private static final int DIAG_HEX_LIMIT = 1024;
 
     /**
      * Injection point.
