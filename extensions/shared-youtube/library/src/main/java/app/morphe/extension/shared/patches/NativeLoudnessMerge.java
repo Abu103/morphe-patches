@@ -47,6 +47,7 @@ public final class NativeLoudnessMerge {
                 return savedConfig;
             }
             int index = 0;
+            int loudnessFieldStart = -1;
             int loudnessValueStart = -1;
             int loudnessValueEnd = -1;
             while (index < savedConfig.length) {
@@ -61,12 +62,17 @@ public final class NativeLoudnessMerge {
                     return savedConfig;
                 }
                 if (field == LOUDNESS_FIELD && wire == 2) {
-                    loudnessValueStart = (int) tag[1];
+                    final long[] length = readVarint(savedConfig, (int) tag[1]);
+                    if (length == null) {
+                        return savedConfig;
+                    }
+                    loudnessFieldStart = index;
+                    loudnessValueStart = (int) length[1];
                     loudnessValueEnd = valueEnd;
                 }
                 index = valueEnd;
             }
-            if (loudnessValueStart < 0) {
+            if (loudnessFieldStart < 0) {
                 // No loudness message yet, append the native one.
                 final int length = savedConfig.length
                         + varintLength(LOUDNESS_TAG) + varintLength(nativeMessage.length) + nativeMessage.length;
@@ -80,8 +86,8 @@ public final class NativeLoudnessMerge {
             if (hasTargetField(savedConfig, loudnessValueStart, loudnessValueEnd)) {
                 return savedConfig;
             }
-            // Replace the message without the target field with the native one.
-            final int head = loudnessValueStart;
+            // Replace the message without the target field with the native one, tag included.
+            final int head = loudnessFieldStart;
             final int tailLength = savedConfig.length - loudnessValueEnd;
             final int length = head + varintLength(LOUDNESS_TAG)
                     + varintLength(nativeMessage.length) + nativeMessage.length + tailLength;
