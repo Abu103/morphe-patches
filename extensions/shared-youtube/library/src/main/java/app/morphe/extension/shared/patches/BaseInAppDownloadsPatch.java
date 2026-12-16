@@ -798,7 +798,7 @@ public class BaseInAppDownloadsPatch {
     }
 
     /** How many bytes of a player config the diagnostics log as hex. */
-    private static final int DIAG_HEX_LIMIT = 1024;
+    private static final int DIAG_HEX_LIMIT = 1536;
 
     /**
      * Injection point.

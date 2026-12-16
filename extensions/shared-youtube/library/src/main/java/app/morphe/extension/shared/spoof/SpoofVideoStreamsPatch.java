@@ -652,7 +652,7 @@ public class SpoofVideoStreamsPatch {
             Collections.newSetFromMap(new ConcurrentHashMap<>());
 
     /** How many bytes of a player config the diagnostics log as hex. */
-    private static final int DIAG_HEX_LIMIT = 1024;
+    private static final int DIAG_HEX_LIMIT = 1536;
 
     /**
      * Temporary diagnostic for issue #6310, log only, remove with the fix.
