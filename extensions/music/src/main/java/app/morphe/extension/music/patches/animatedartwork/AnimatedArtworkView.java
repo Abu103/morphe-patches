@@ -21,6 +21,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
+import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
@@ -39,6 +40,7 @@ import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.view.ViewOutlineProvider;
 import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -60,6 +62,8 @@ import app.morphe.extension.music.shared.ParentClipping;
 import app.morphe.extension.music.shared.PlayerPage;
 import app.morphe.extension.music.settings.Settings;
 import app.morphe.extension.shared.Logger;
+import app.morphe.extension.shared.ResourceType;
+import app.morphe.extension.shared.ResourceUtils;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.settings.preference.SeekBarPreference;
 
@@ -229,6 +233,12 @@ final class AnimatedArtworkView extends TextureView
     private int videoWidth;
     private int videoHeight;
 
+    // 6035DBG temporary diagnostics for issue #6035 tablet reproduction. Remove before PR.
+    private static final int DEBUG_CARD_ID =
+            ResourceUtils.getIdentifier(ResourceType.ID, "watch_fragment_container");
+    private String debugLastProbe;
+    private String debugLastChain;
+
     /**
      * Adds a view that plays the artwork file over the player artwork, below the player controls.
      */
@@ -353,6 +363,9 @@ final class AnimatedArtworkView extends TextureView
     }
 
     void remove() {
+        Logger.printInfo(() -> "6035DBG view.remove playerBackground=" + playerBackground
+                + " embedded=" + embedded + " owner=" + Integer.toHexString(System.identityHashCode(this))
+                + " parent=" + (getParent() == null ? "null" : getParent().getClass().getSimpleName()));
         resetFullscreenState();
         playbackErrorListener = null;
         if (getParent() instanceof ViewGroup parent) {
@@ -424,6 +437,8 @@ final class AnimatedArtworkView extends TextureView
 
     @Override
     protected void onDetachedFromWindow() {
+        Logger.printInfo(() -> "6035DBG view.onDetachedFromWindow playerBackground=" + playerBackground
+                + " embedded=" + embedded + " owner=" + Integer.toHexString(System.identityHashCode(this)));
         resetFullscreenState();
         getViewTreeObserver().removeOnPreDrawListener(this);
         super.onDetachedFromWindow();
@@ -485,11 +500,86 @@ final class AnimatedArtworkView extends TextureView
                     }
                 }
                 updateFade();
+                debugProbe(shown, visibility);
             }
         } catch (Exception ex) {
             Logger.printException(() -> "onPreDraw failure", ex);
         }
         return true;
+    }
+
+    // 6035DBG temporary diagnostics for issue #6035 tablet reproduction. Remove before PR.
+    private static String debugIdName(View view) {
+        int id = view.getId();
+        if (id == View.NO_ID || id == 0) return "no-id";
+        try {
+            return view.getResources().getResourceEntryName(id);
+        } catch (Exception ex) {
+            return "0x" + Integer.toHexString(id);
+        }
+    }
+
+    private String debugCardState(View card) {
+        if (card == null) return "null";
+        StringBuilder sb = new StringBuilder();
+        sb.append(card.getClass().getSimpleName()).append('#').append(debugIdName(card))
+                .append(" vis=").append(card.getVisibility())
+                .append(' ').append(card.getWidth()).append('x').append(card.getHeight())
+                .append(" cc=").append(card.getClipChildren() ? 1 : 0)
+                .append(" cp=").append(card.getClipToPadding() ? 1 : 0)
+                .append(" co=").append(card.getClipToOutline() ? 1 : 0);
+        try {
+            ViewOutlineProvider provider = card.getOutlineProvider();
+            if (provider != null) {
+                Outline outline = new Outline();
+                provider.getOutline(card, outline);
+                if (outline.isEmpty()) {
+                    sb.append(" outline=empty");
+                } else {
+                    sb.append(" outlineRadius=").append(outline.getRadius())
+                            .append(" outlineRect=").append(outline.getRect());
+                }
+            }
+        } catch (Exception ex) {
+            sb.append(" outlineErr=").append(ex);
+        }
+        return sb.toString();
+    }
+
+    private String debugParentChain() {
+        StringBuilder sb = new StringBuilder();
+        ViewParent parent = thumbnail.getParent();
+        while (parent instanceof ViewGroup group) {
+            sb.append(" < ").append(group.getClass().getSimpleName()).append('#').append(debugIdName(group))
+                    .append("[cc=").append(group.getClipChildren() ? 1 : 0)
+                    .append(" cp=").append(group.getClipToPadding() ? 1 : 0)
+                    .append(" co=").append(group.getClipToOutline() ? 1 : 0).append(']');
+            if (group == playerPage) break;
+            parent = group.getParent();
+        }
+        return sb.toString();
+    }
+
+    private void debugProbe(boolean shown, int visibility) {
+        try {
+            ViewGroup page = playerPage;
+            View card = page == null || DEBUG_CARD_ID == 0 ? null : page.findViewById(DEBUG_CARD_ID);
+            String chain = debugParentChain();
+            String probe = "shown=" + shown + " vis=" + visibility
+                    + " rendering=" + rendering + " thumbVis=" + thumbnail.getVisibility()
+                    + " thumbAlpha=" + thumbnail.getAlpha() + " imgAlpha=" + thumbnail.getImageAlpha()
+                    + " page=" + (page != null) + " card=[" + debugCardState(card) + "]";
+            if (!probe.equals(debugLastProbe)) {
+                debugLastProbe = probe;
+                Logger.printInfo(() -> "6035DBG preDraw " + probe);
+            }
+            if (!chain.equals(debugLastChain)) {
+                debugLastChain = chain;
+                Logger.printInfo(() -> "6035DBG chain" + chain);
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "6035DBG preDraw failure", ex);
+        }
     }
 
     /**
