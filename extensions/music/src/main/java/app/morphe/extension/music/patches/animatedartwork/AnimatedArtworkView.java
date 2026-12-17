@@ -521,12 +521,13 @@ final class AnimatedArtworkView extends TextureView
 
     private String debugCardState(View card) {
         if (card == null) return "null";
+        ViewGroup cardGroup = card instanceof ViewGroup group ? group : null;
         StringBuilder sb = new StringBuilder();
         sb.append(card.getClass().getSimpleName()).append('#').append(debugIdName(card))
                 .append(" vis=").append(card.getVisibility())
                 .append(' ').append(card.getWidth()).append('x').append(card.getHeight())
-                .append(" cc=").append(card.getClipChildren() ? 1 : 0)
-                .append(" cp=").append(card.getClipToPadding() ? 1 : 0)
+                .append(" cc=").append(cardGroup != null && cardGroup.getClipChildren() ? 1 : 0)
+                .append(" cp=").append(cardGroup != null && cardGroup.getClipToPadding() ? 1 : 0)
                 .append(" co=").append(card.getClipToOutline() ? 1 : 0);
         try {
             ViewOutlineProvider provider = card.getOutlineProvider();
@@ -536,8 +537,10 @@ final class AnimatedArtworkView extends TextureView
                 if (outline.isEmpty()) {
                     sb.append(" outline=empty");
                 } else {
+                    Rect outlineRect = new Rect();
+                    outline.getRect(outlineRect);
                     sb.append(" outlineRadius=").append(outline.getRadius())
-                            .append(" outlineRect=").append(outline.getRect());
+                            .append(" outlineRect=").append(outlineRect);
                 }
             }
         } catch (Exception ex) {
