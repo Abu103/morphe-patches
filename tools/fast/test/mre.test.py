@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Offline tests for mre.py matcher semantics (no APK needed)."""
+import importlib.util, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location("mre", os.path.join(here, "..", "mre.py"))
+mre = importlib.util.module_from_spec(spec); spec.loader.exec_module(mre)
+
+def ins(*ops): return [(i, op, None, None, None) for i, op in enumerate(ops)]
+def f(op, lk="any", v=0): return dict(kind="opcode", op=op, loc=(lk, v), approx=False, desc="op%d" % op)
+ok = lambda fs, code: mre.run_filters(fs, code)[0]
+fails = []
+def check(name, cond):
+    print(("ok   " if cond else "FAIL ") + name)
+    if not cond: fails.append(name)
+
+code = ins(1, 2, 3, 4, 5)          # indexes 0..4, opcode == index+1
+check("after default",            ok([f(2), f(4)], code))
+check("after wrong order fails",  not ok([f(4), f(2)], code))
+check("before anywhere",          ok([f(4), f(2, "bany")], code))
+check("before anywhere not after", not ok([f(2), f(4, "bany")], code))
+check("before immediately",       ok([f(4), f(3, "bimm")], code))
+check("before immediately gap",   not ok([f(4), f(2, "bimm")], code))
+check("before within 1",          ok([f(4), f(2, "bwithin", 1)], code))
+check("before within 0 gap",      not ok([f(4), f(2, "bwithin", 0)], code))
+check("before first",             ok([f(4), f(1, "bfirst")], code))
+check("after immediately",        ok([f(2), f(3, "imm")], code))
+check("after within",             ok([f(1), f(3, "within", 1)], code) and not ok([f(1), f(4, "within", 1)], code))
+check("after last",               ok([f(1), f(5, "last")], code))
+check("first filter within",      ok([f(2, "within", 1)], code) and not ok([f(3, "within", 1)], code))
+check("backtracking",             ok([f(1), f(3), f(2, "bany")], code))
+# post-unit style: string-like anchor first, earlier filter matched before it
+dup = ins(9, 7, 9, 8)
+check("before anywhere picks closest, retries", ok([f(8), f(9, "bany"), f(7, "bany")], dup))
+
+check("isStatic true needs STATIC bit",  mre.acc_ok(0x9, None, True) and not mre.acc_ok(0x1, None, True))
+check("isStatic ignores other bits",     mre.acc_ok(0x1 | 0x8 | 0x10000, None, True) and mre.acc_ok(0x10, None, False))
+check("isStatic false rejects static",   not mre.acc_ok(0x9, None, False))
+check("exact accessFlags still exact",   mre.acc_ok(0x1, 0x1, None) and not mre.acc_ok(0x9, 0x1, None))
+
+kt = 'val F = Fingerprint(\n    definingClass = "Lx;",\n    isStatic = true,\n    name = "m",\n)\n'
+p = "/tmp/_mre_fp.kt"; open(p, "w").write(kt)
+fps = mre.kfps(p, {})
+check("parser keeps isStatic", bool(fps) and fps[0]["named"].get("isStatic", "").strip().startswith("true"))
+sys.exit(1 if fails else 0)

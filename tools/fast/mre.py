@@ -468,10 +468,18 @@ def build_filter(txt, consts):
     fn, pos, nm = c; fn = fn.split(".")[-1]
     loc = nm.get("location"); lk = ("any", 0); approx = False
     if loc:
-        if "MatchAfterImmediately" in loc: lk = ("imm", 0)
-        elif "MatchAfterWithin" in loc:
-            mm = re.search(r"\((\d+)", loc); lk = ("within", int(mm.group(1))) if mm else ("any", 0)
-        elif "MatchAfterAnywhere" in loc: pass
+        mm = re.search(r"\((\d+)", loc)
+        n = int(mm.group(1)) if mm else 0
+        if "MatchAfterAnywhere" in loc: pass
+        elif "MatchAfterImmediately" in loc: lk = ("imm", 0)
+        elif "MatchAfterWithin" in loc: lk = ("within", n) if mm else ("any", 0)
+        elif "MatchAfterAtLeast" in loc: lk = ("atleast", n) if mm else ("any", 0)
+        elif "MatchAfterLast" in loc: lk = ("last", 0)
+        elif "MatchBeforeAnywhere" in loc: lk = ("bany", 0)
+        elif "MatchBeforeFirst" in loc: lk = ("bfirst", 0)
+        elif "MatchBeforeImmediately" in loc: lk = ("bimm", 0)
+        elif "MatchBeforeWithin" in loc: lk = ("bwithin", n) if mm else ("bany", 0)
+        elif re.search(r"MatchFirst\b", loc): lk = ("first", 0)
         else: approx = True
     def arg(i, key):
         return nm.get(key) if key in nm else (pos[i] if len(pos) > i else None)
@@ -547,21 +555,37 @@ def fmatch(f, ins):
         return True
     return False
 
+def loc_range(lk, v, prev, n):
+    """Candidate instruction indexes in the order the engine's InstructionLocation tries them."""
+    if lk == "imm": return range(prev + 1, prev + 2) if prev >= 0 else range(n)
+    if lk == "within": return range(prev + 1, min(n, prev + v + 2))
+    if lk == "atleast": return range(prev + 1 + v, n)
+    if lk == "last": return range(n - 1, prev, -1)
+    if lk == "first": return range(0, 1) if prev < 0 else range(0)
+    if lk == "bany": return range(prev - 1, -1, -1) if prev >= 0 else range(0)
+    if lk == "bfirst": return range(0, prev) if prev >= 0 else range(0)
+    if lk == "bimm": return range(prev - 1, prev) if prev >= 1 else range(0)
+    if lk == "bwithin": return range(prev - 1, max(-1, prev - v - 2), -1) if prev >= 0 else range(0)
+    return range(prev + 1, n)
+
 def run_filters(fs, ins):
-    """DFS over filters in order; returns (matched, deepest_filter_index_matched)"""
+    """DFS over filters in order, like the engine (backtracking, direction per location);
+    returns (matched, deepest_filter_index_matched)"""
     best = [0]; n = len(ins)
     def go(fi, prev):
         best[0] = max(best[0], fi)
         if fi == len(fs): return True
         f = fs[fi]; lk, v = f["loc"]
-        lo = prev + 1
-        hi = n - 1
-        if lk == "imm": hi = lo if fi else n - 1
-        elif lk == "within" and fi: hi = lo + v
-        for j in range(lo if fi else 0, min(hi, n - 1) + 1):
+        for j in loc_range(lk, v, prev, n):
             if fmatch(f, ins[j]) and go(fi + 1, j): return True
         return False
     return go(0, -1), best[0]
+
+def acc_ok(flags, acc, is_static):
+    """accessFlags compares all bits (exact); isStatic compares only the static bit (engine rule)."""
+    if is_static is not None and (bool(flags & 8) != is_static): return False
+    if acc is None: return True
+    return (flags & 0x1ffff & ~0x20000) == acc or (flags & 0xffff) == (acc & 0xffff)
 
 def validate(ix, fp, consts):
     nm = fp["named"]; pos = fp["pos"]; notes = []
@@ -575,7 +599,10 @@ def validate(ix, fp, consts):
         l = klist(nm["parameters"])
         params = [kstr(x, consts) for x in l] if l is not None else None
         if params is not None and None in params: params = None; notes.append("params-unresolved")
-    acc = None
+    acc = None; is_static = None
+    if "isStatic" in nm:
+        mm = re.match(r"\s*(true|false)\b", nm["isStatic"])
+        if mm: is_static = mm.group(1) == "true"
     if "accessFlags" in nm:
         names = re.findall(r"AccessFlags\.(\w+)", nm["accessFlags"]); acc = 0
         for x in names: acc |= ACC.get(x, 0)
@@ -620,7 +647,7 @@ def validate(ix, fp, consts):
     cands = ix.q(sql, *args)
     if len(cands) > 1500: return "TOO_BROAD", "%d+ candidates after narrowing; add class/name/string for a verdict" % 1500, notes
     if params is not None: cands = [c for c in cands if len(split_params(c[4])) == len(params) and all(tmatch(a, b) for a, b in zip(split_params(c[4]), params))]
-    if acc is not None: cands = [c for c in cands if (c[7] & 0x1ffff & ~0x20000) == acc or (c[7] & 0xffff) == (acc & 0xffff)]
+    if acc is not None or is_static is not None: cands = [c for c in cands if acc_ok(c[7], acc, is_static)]
     if not cands: return "NONE", "no method with that class/name/return/params/access", notes
     ok = []; best = (-1, None)
     for c in cands[:1500]:
