@@ -39,3 +39,10 @@ google-services.json
 
 # NPM modules
 node_modules/
+
+# tools/fast outputs
+ci-out/
+proof/
+pkg/
+stale.json
+__pycache__/

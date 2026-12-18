@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+import sys, os, json, zlib, struct
+d = os.environ["FAKE_DIR"]; st = d + "/st.json"
+S = json.load(open(st)) if os.path.exists(st) else dict(installed=None, log=[], preinstalled=os.environ.get("FAKE_PRE") == "1")
+a = [x for x in sys.argv[1:] if x not in ("-s",)]
+S["log"].append(" ".join(a)); out = b""
+def png(rgb):
+    w = h = 40; row = b"\0" + bytes(rgb) * w; raw = row * h
+    ch = lambda t, b: struct.pack(">I", len(b)) + t + b + struct.pack(">I", zlib.crc32(t + b))
+    return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b"")
+if a[:3] == ["shell", "pm", "list"]: out = b"package:com.demo.app\n" if S["preinstalled"] or S["installed"] else b""
+elif a[:2] == ["shell", "getprop"]: out = b"SM-A035F\n" if "model" in a[2] else b"13\n"
+elif a[0] == "install":
+    if os.environ.get("FAKE_FAIL_INSTALL"): json.dump(S, open(st, "w")); sys.stderr.write("INSTALL_FAILED"); sys.exit(1)
+    S["installed"] = os.path.basename(a[-1])
+elif a[0] == "uninstall": S["installed"] = None
+elif a[:2] == ["exec-out", "screencap"]: out = png((20, 20, 20) if "stock" in (S["installed"] or "") else (200, 40, 40))
+json.dump(S, open(st, "w")); sys.stdout.buffer.write(out)

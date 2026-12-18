@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+# Fake gh for mp-ci.sh tests. State in $FAKE_DIR/runs.json: list of runs. Scenario via $FAKE_SCENARIO: green|red|flake.
+import sys, os, json, time
+d = os.environ["FAKE_DIR"]; p = d + "/runs.json"; sc = os.environ.get("FAKE_SCENARIO", "green")
+runs = json.load(open(p)) if os.path.exists(p) else []
+a = sys.argv[1:]; sha = open(d + "/sha").read().strip()
+def save(): json.dump(runs, open(p, "w"))
+if a[:2] == ["workflow", "run"]:
+    runs.append(dict(databaseId=100 + len(runs), headSha=sha, createdAt="2026-12-18T10:%02d:00Z" % len(runs), polls=0)); save()
+elif a[:2] == ["run", "list"]:
+    print(runs[-1]["databaseId"] if runs and any(r["headSha"] == sha for r in runs) else "")
+elif a[:2] == ["run", "view"]:
+    r = [x for x in runs if str(x["databaseId"]) == a[2]][0]
+    if "--log-failed" in a:
+        print("job\tstep\t2026-12-18T10:00:00Z " + ("Could not resolve host: plugins.gradle.org" if sc == "flake" else "e: file:///X.kt:10:5 Unresolved reference: foo"))
+        print("job\tstep\t2026-12-18T10:00:01Z noise line")
+    else:
+        r["polls"] += 1; save(); done = r["polls"] >= 3
+        print("%s\t%s\thttps://github.com/Abu103/morphe-patches/actions/runs/%s" % (
+            "completed" if done else "in_progress", ("success" if sc == "green" else "failure") if done else "", r["databaseId"]))
+elif a[:2] == ["run", "download"]:
+    dd = a[a.index("-D") + 1]; os.makedirs(dd, exist_ok=True); open(dd + "/morphe-test.mpp", "w").write("x")

@@ -1,0 +1,677 @@
+#!/usr/bin/env python3
+"""mre - fast stock-APK reverse-engineering index. Stdlib only, no jadx/apktool.
+
+  mre.py index APK                    build/refresh cache (keyed by APK sha256), ~1 min first time
+  mre.py str TEXT [-x] [-r] [-n 20]   strings (substring | -x exact | -r regex) + methods that use them
+  mre.py cls TEXT                     classes containing TEXT
+  mre.py meth TEXT                    methods; TEXT = name | Lcls;->name | Lcls;->name(sig)
+  mre.py refs MEMBER                  callers / accessors / users of a method, field, type or string
+  mre.py dis MEMBER [-n 300]          disassembly of method(s) (refs resolved)
+  mre.py fp KT_FILE_OR_DIR [-k Name]  validate Kotlin Fingerprint objects against the stock APK
+
+APK arg defaults to $MRE_APK. Cache dir: $MRE_CACHE or ~/.cache/mre. Output is always bounded (-n).
+Fingerprint validation mirrors morphe-patcher defaults (type-decl compare, filters in order,
+MatchAfterAnywhere/Immediately/Within). Not modelled: custom{}, resourceLiteral, anyInstruction
+(reported PARTIAL), exotic locations (treated as Anywhere, reported approx).
+"""
+import sys, os, re, struct, hashlib, sqlite3, zipfile, mmap, argparse, json, time
+from array import array
+
+# ---------------------------------------------------------------- opcodes
+_N = ("nop move move/from16 move/16 move-wide move-wide/from16 move-wide/16 move-object move-object/from16 "
+      "move-object/16 move-result move-result-wide move-result-object move-exception return-void return "
+      "return-wide return-object const/4 const/16 const const/high16 const-wide/16 const-wide/32 const-wide "
+      "const-wide/high16 const-string const-string/jumbo const-class monitor-enter monitor-exit check-cast "
+      "instance-of array-length new-instance new-array filled-new-array filled-new-array/range fill-array-data "
+      "throw goto goto/16 goto/32 packed-switch sparse-switch cmpl-float cmpg-float cmpl-double cmpg-double "
+      "cmp-long if-eq if-ne if-lt if-ge if-gt if-le if-eqz if-nez if-ltz if-gez if-gtz if-lez").split()
+_N += ["unused"] * 6
+for p in ("aget", "aput"):
+    _N += [p] + [p + s for s in ("-wide", "-object", "-boolean", "-byte", "-char", "-short")]
+for p in ("iget", "iput", "sget", "sput"):
+    _N += [p] + [p + s for s in ("-wide", "-object", "-boolean", "-byte", "-char", "-short")]
+_N += ["invoke-virtual", "invoke-super", "invoke-direct", "invoke-static", "invoke-interface", "unused"]
+_N += ["invoke-virtual/range", "invoke-super/range", "invoke-direct/range", "invoke-static/range",
+       "invoke-interface/range", "unused", "unused"]
+_N += ("neg-int not-int neg-long not-long neg-float neg-double int-to-long int-to-float int-to-double long-to-int "
+       "long-to-float long-to-double float-to-int float-to-long float-to-double double-to-int double-to-long "
+       "double-to-float int-to-byte int-to-char int-to-short").split()
+_ar = "add sub mul div rem and or xor shl shr ushr".split()
+_N += [o + "-int" for o in _ar] + [o + "-long" for o in _ar] + [o + "-float" for o in _ar[:5]] + \
+      [o + "-double" for o in _ar[:5]]
+_N += [o + "-int/2addr" for o in _ar] + [o + "-long/2addr" for o in _ar] + \
+      [o + "-float/2addr" for o in _ar[:5]] + [o + "-double/2addr" for o in _ar[:5]]
+_N += ["add-int/lit16", "rsub-int", "mul-int/lit16", "div-int/lit16", "rem-int/lit16", "and-int/lit16",
+       "or-int/lit16", "xor-int/lit16"]
+_N += ["add-int/lit8", "rsub-int/lit8", "mul-int/lit8", "div-int/lit8", "rem-int/lit8", "and-int/lit8",
+       "or-int/lit8", "xor-int/lit8", "shl-int/lit8", "shr-int/lit8", "ushr-int/lit8"]
+_N += ["unused"] * 23
+_N += ["invoke-polymorphic", "invoke-polymorphic/range", "invoke-custom", "invoke-custom/range",
+       "const-method-handle", "const-method-type"]
+assert len(_N) == 256, len(_N)
+OPNAME = _N
+OPVAL = {n.upper().replace("/", "_").replace("-", "_"): i for i, n in enumerate(_N) if n != "unused"}
+
+W = bytearray([1] * 256)
+for r, w in (((0x02, 0x02), 2), ((0x03, 0x03), 3), ((0x05, 0x05), 2), ((0x06, 0x06), 3), ((0x08, 0x08), 2),
+             ((0x09, 0x09), 3), ((0x13, 0x13), 2), ((0x14, 0x14), 3), ((0x15, 0x16), 2), ((0x17, 0x17), 3),
+             ((0x18, 0x18), 5), ((0x19, 0x19), 2), ((0x1a, 0x1a), 2), ((0x1b, 0x1b), 3), ((0x1c, 0x1c), 2), ((0x1f, 0x20), 2),
+             ((0x22, 0x23), 2), ((0x24, 0x26), 3), ((0x29, 0x29), 2), ((0x2a, 0x2c), 3), ((0x2d, 0x3d), 2),
+             ((0x44, 0x6d), 2), ((0x6e, 0x72), 3), ((0x74, 0x78), 3), ((0x90, 0xaf), 2), ((0xd0, 0xe2), 2),
+             ((0xfa, 0xfb), 4), ((0xfc, 0xfd), 3), ((0xfe, 0xff), 2)):
+    for o in range(r[0], r[1] + 1):
+        W[o] = w
+KIND = {}
+for o in (0x1a, 0x1b): KIND[o] = 's'
+for o in (0x1c, 0x1f, 0x20, 0x22, 0x23, 0x24, 0x25): KIND[o] = 't'
+for o in range(0x52, 0x6e): KIND[o] = 'f'
+for o in list(range(0x6e, 0x73)) + list(range(0x74, 0x79)): KIND[o] = 'm'
+KC = {'s': 0, 't': 1, 'f': 2, 'm': 3}
+PRIM = set("BCDFIJSZV")
+
+def s32(v): return v - (1 << 32) if v & 0x80000000 else v
+def s16(v): return v - 65536 if v & 0x8000 else v
+def s64(v): return v - (1 << 64) if v & (1 << 63) else v
+
+# ---------------------------------------------------------------- dex
+def uleb(d, p):
+    r = s = 0
+    while True:
+        b = d[p]; p += 1
+        r |= (b & 0x7f) << s
+        if b < 0x80: return r, p
+        s += 7
+
+class Dex:
+    def __init__(self, path):
+        f = open(path, "rb")
+        self.d = d = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+        (self.ns, so, nt, to, npr, po, nf, fo, nm, mo, nc, co) = struct.unpack_from("<12I", d, 0x38)
+        self.strs = []
+        for i in range(self.ns):
+            p = struct.unpack_from("<I", d, so + 4 * i)[0]
+            _, p = uleb(d, p)
+            self.strs.append(d[p:d.find(b"\0", p)].decode("utf-8", "replace"))
+        self.types = [self.strs[struct.unpack_from("<I", d, to + 4 * i)[0]] for i in range(nt)]
+        self.protos = []
+        for i in range(npr):
+            sh, rt, off = struct.unpack_from("<3I", d, po + 12 * i)
+            ps = ""
+            if off:
+                n = struct.unpack_from("<I", d, off)[0]
+                ps = "".join(self.types[t] for t in struct.unpack_from("<%dH" % n, d, off + 4))
+            self.protos.append("(" + ps + ")" + self.types[rt])
+        self.fields = [struct.unpack_from("<HHI", d, fo + 8 * i) for i in range(nf)]
+        self.meths = [struct.unpack_from("<HHI", d, mo + 8 * i) for i in range(nm)]
+        self.cdefs = [struct.unpack_from("<8I", d, co + 32 * i) for i in range(nc)]
+        self._r = {}
+
+    def ref(self, kind, idx):
+        k = (kind, idx)
+        v = self._r.get(k)
+        if v is None:
+            if kind == 's': v = self.strs[idx]
+            elif kind == 't': v = self.types[idx]
+            elif kind == 'f':
+                c, t, n = self.fields[idx]; v = "%s->%s:%s" % (self.types[c], self.strs[n], self.types[t])
+            else:
+                c, p, n = self.meths[idx]; v = "%s->%s%s" % (self.types[c], self.strs[n], self.protos[p])
+            self._r[k] = v
+        return v
+
+    def classes(self):
+        """yield (type, access, super, [(midx, access, code_off)])"""
+        d = self.d
+        for cd in self.cdefs:
+            ci, acc, sup, _, _, _, cdo, _ = cd
+            ms = []
+            if cdo:
+                sf, p = uleb(d, cdo); inf, p = uleb(d, p); dm, p = uleb(d, p); vm, p = uleb(d, p)
+                for _ in range(sf + inf):
+                    _, p = uleb(d, p); _, p = uleb(d, p)
+                for cnt in (dm, vm):
+                    mi = 0
+                    for _ in range(cnt):
+                        diff, p = uleb(d, p); a, p = uleb(d, p); off, p = uleb(d, p)
+                        mi += diff; ms.append((mi, a, off))
+            yield self.types[ci], acc, (self.types[sup] if sup != 0xffffffff else ""), ms
+
+    def units(self, off):
+        regs, ins, outs, tries, dbg, n = struct.unpack_from("<4HII", self.d, off)
+        a = array("H"); a.frombytes(self.d[off + 16: off + 16 + 2 * n])
+        if sys.byteorder == "big": a.byteswap()
+        return a, n
+
+    def decode(self, off):
+        """-> list of (unit_index, op, kind, text, literal)"""
+        a, n = self.units(off); out = []; i = 0
+        while i < n:
+            u = a[i]; op = u & 255
+            if op == 0 and u:
+                if u == 0x100: w = a[i + 1] * 2 + 4
+                elif u == 0x200: w = a[i + 1] * 4 + 2
+                else: w = ((a[i + 2] | a[i + 3] << 16) * a[i + 1] + 1) // 2 + 4
+                i += w; continue
+            k = KIND.get(op); txt = None; lit = None
+            if k:
+                idx = (a[i + 1] | a[i + 2] << 16) if op == 0x1b else a[i + 1]
+                txt = self.ref(k, idx)
+            elif op == 0x12: lit = ((u >> 12) & 15) - (16 if (u >> 12) & 8 else 0)
+            elif op in (0x13, 0x16): lit = s16(a[i + 1])
+            elif op in (0x14, 0x17): lit = s32(a[i + 1] | a[i + 2] << 16)
+            elif op in (0x15,): lit = s32(a[i + 1] << 16)
+            elif op == 0x19: lit = s64(a[i + 1] << 48)
+            elif op == 0x18: lit = s64(a[i + 1] | a[i + 2] << 16 | a[i + 3] << 32 | a[i + 4] << 48)
+            elif 0xd0 <= op <= 0xd7: lit = s16(a[i + 1])
+            elif 0xd8 <= op <= 0xe2:
+                v = a[i + 1] >> 8; lit = v - 256 if v & 128 else v
+            out.append((i, op, k, txt, lit))
+            i += W[op]
+        return out
+
+# ---------------------------------------------------------------- index
+def cache_dir(): return os.environ.get("MRE_CACHE") or os.path.expanduser("~/.cache/mre")
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 22), b""): h.update(b)
+    return h.hexdigest()
+
+def split_params(sig):
+    return re.findall(r"\[*(?:[BCDFIJSZV]|L[^;]+;)", sig[1:sig.index(")")])
+
+def build(apk):
+    sha = sha256(apk); base = os.path.join(cache_dir(), sha[:16]); os.makedirs(base, exist_ok=True)
+    dbp = os.path.join(base, "idx.sqlite")
+    if os.path.exists(dbp) and os.path.getsize(dbp) > 0:
+        try:
+            if sqlite3.connect(dbp).execute("select v from meta where k='done'").fetchone(): return base
+        except sqlite3.Error: pass
+        os.remove(dbp)
+    t0 = time.time()
+    with zipfile.ZipFile(apk) as z:
+        names = sorted((n for n in z.namelist() if re.fullmatch(r"classes\d*\.dex", n)),
+                       key=lambda n: int(re.sub(r"\D", "", n) or 1))
+        for n in names: z.extract(n, base)
+    db = sqlite3.connect(dbp)
+    db.executescript("""pragma journal_mode=off; pragma synchronous=off;
+      create table meta(k,v); create table ref(rid integer primary key,kind,text,cls,name);
+      create table cls(dex,type,acc,super,n); create table meth(mid integer primary key,dex,cls,name,sig,ret,np,acc,off);
+      create table x(rid,mid);""")
+    rids = {}; refrows = []; mrows = []; xrows = []; mid = 0
+    def rid_of(kind, text, c=None, nm=None):
+        r = rids.get((kind, text))
+        if r is None:
+            r = rids[(kind, text)] = len(rids) + 1; refrows.append((r, kind, text, c, nm))
+        return r
+    for di, n in enumerate(names):
+        dx = Dex(os.path.join(base, n)); res = {}
+        crow = []
+        for typ, acc, sup, ms in dx.classes():
+            crow.append((di, typ, acc, sup, len(ms)))
+            for mi, ma, off in ms:
+                c, p, nm = dx.meths[mi]; sig = dx.protos[p]; mid += 1
+                mrows.append((mid, di, typ, dx.strs[nm], sig, sig[sig.index(")") + 1:], len(split_params(sig)), ma, off))
+                if not off: continue
+                a, cnt = dx.units(off); i = 0; seen = set()
+                while i < cnt:
+                    u = a[i]; op = u & 255
+                    if op == 0 and u:
+                        i += (a[i + 1] * 2 + 4) if u == 0x100 else (a[i + 1] * 4 + 2) if u == 0x200 else \
+                             ((a[i + 2] | a[i + 3] << 16) * a[i + 1] + 1) // 2 + 4
+                        continue
+                    k = KIND.get(op)
+                    if k:
+                        idx = (a[i + 1] | a[i + 2] << 16) if op == 0x1b else a[i + 1]
+                        seen.add(idx << 3 | KC[k])
+                    elif op == 0x14:
+                        v = a[i + 1] | a[i + 2] << 16
+                        if 0x7f000000 <= v < 0x80000000: seen.add(v << 3 | 4)
+                    i += W[op]
+                for key in seen:
+                    r = res.get(key)
+                    if r is None:
+                        kc = key & 7; idx = key >> 3
+                        if kc == 4: r = rid_of('n', "0x%08x" % idx)
+                        else:
+                            kind = ('s', 't', 'f', 'm')[kc]
+                            txt = dx.ref(kind, idx)
+                            if kind == 'm': cc, pp, nn = dx.meths[idx]; r = rid_of('m', txt, dx.types[cc], dx.strs[nn])
+                            elif kind == 'f': cc, tt, nn = dx.fields[idx]; r = rid_of('f', txt, dx.types[cc], dx.strs[nn])
+                            else: r = rid_of(kind, txt)
+                        res[key] = r
+                    xrows.append((r, mid))
+        db.executemany("insert into cls values(?,?,?,?,?)", crow)
+        print("  %s: %d classes, %d methods so far, %.0fs" % (n, len(dx.cdefs), mid, time.time() - t0), file=sys.stderr)
+    db.executemany("insert into ref values(?,?,?,?,?)", refrows)
+    db.executemany("insert into meth values(?,?,?,?,?,?,?,?,?)", mrows)
+    db.executemany("insert into x values(?,?)", xrows)
+    db.executescript("create index xr on x(rid); create index xm on x(mid); create index rt on ref(text);"
+                     "create index mn on meth(name); create index mc on meth(cls); create index rk on ref(kind,name);")
+    db.execute("insert into meta values('done',?)", (json.dumps({"dex": names, "apk": os.path.basename(apk), "sha": sha}),))
+    db.commit(); db.close()
+    print("indexed %s in %.0fs -> %s" % (os.path.basename(apk), time.time() - t0, base), file=sys.stderr)
+    return base
+
+class Idx:
+    def __init__(self, apk):
+        self.base = build(apk); self.db = sqlite3.connect(os.path.join(self.base, "idx.sqlite"))
+        self.names = json.loads(self.db.execute("select v from meta where k='done'").fetchone()[0])["dex"]
+        self._dex = {}
+    def dex(self, i):
+        if i not in self._dex: self._dex[i] = Dex(os.path.join(self.base, self.names[i]))
+        return self._dex[i]
+    def q(self, sql, *a): return self.db.execute(sql, a).fetchall()
+
+def fmt_m(r): return "%s->%s%s" % (r[2], r[3], r[4])   # row of meth
+
+# ---------------------------------------------------------------- queries
+def like(s): return "%" + s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+def cmd_str(ix, a):
+    if a.regex:
+        rx = re.compile(a.text); rows = [r for r in ix.q("select rid,text from ref where kind='s'") if rx.search(r[1])]
+    elif a.exact: rows = ix.q("select rid,text from ref where kind='s' and text=?", a.text)
+    else: rows = ix.q("select rid,text from ref where kind='s' and text like ? escape '\\'", like(a.text))
+    print("%d strings" % len(rows))
+    for rid, t in rows[:a.n]:
+        ms = ix.q("select m.cls,m.name,m.sig from x join meth m using(mid) where x.rid=? limit 6", rid)
+        print("%r\n    %s" % (t[:120], "\n    ".join("%s->%s%s" % m for m in ms) or "(no code refs)"))
+
+def cmd_cls(ix, a):
+    rows = ix.q("select type,acc,super,n from cls where type like ? escape '\\' limit ?", like(a.text), a.n)
+    for t, acc, s, n in rows: print("%s  acc=0x%x super=%s methods=%d" % (t, acc, s, n))
+
+def member_rows(ix, text, limit=50):
+    if "->" in text:
+        c, rest = text.split("->", 1)
+        nm = re.split(r"[(:]", rest)[0]
+        rows = ix.q("select * from meth where cls=? and name=?", c, nm)
+        if "(" in rest: rows = [r for r in rows if r[4] + "" == rest[len(nm):] or r[4].startswith(rest[len(nm):])]
+    else: rows = ix.q("select * from meth where name=? or cls like ? escape '\\' limit ?", text, like(text), limit)
+    return rows[:limit]
+
+def cmd_meth(ix, a):
+    for r in member_rows(ix, a.text, a.n): print("%s  acc=0x%x dex%d" % (fmt_m(r), r[7], r[1]))
+
+def cmd_refs(ix, a):
+    t = a.text
+    rids = ix.q("select rid,kind,text from ref where text=? or (kind in ('m','f') and text like ? escape '\\') limit 20",
+                t, like(t) if "->" not in t else t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+    shown = 0
+    for rid, k, txt in rids:
+        ms = ix.q("select m.cls,m.name,m.sig from x join meth m using(mid) where x.rid=? limit ?", rid, a.n)
+        print("%s %s (%d shown)" % (k, txt[:110], len(ms)))
+        for m in ms: print("    %s->%s%s" % m)
+        shown += 1
+    if not shown: print("no refs found (note: only const-string, calls, field/type refs and 0x7f resource ids are indexed)")
+
+def cmd_dis(ix, a):
+    for r in member_rows(ix, a.text, 3):
+        if not r[8]: print("%s: no code" % fmt_m(r)); continue
+        print("# %s acc=0x%x" % (fmt_m(r), r[7]))
+        ins = ix.dex(r[1]).decode(r[8])
+        for i, op, k, txt, lit in ins[:a.n]:
+            extra = (txt if txt else "") if k != 's' else repr(txt)
+            if lit is not None: extra = "%d (0x%x)" % (lit, lit & 0xffffffffffffffff)
+            print("%4d %-22s %s" % (i, OPNAME[op], extra))
+        if len(ins) > a.n: print("... %d more" % (len(ins) - a.n))
+
+# ---------------------------------------------------------------- kotlin fingerprint parsing
+def strip_comments(s):
+    out = []; i = 0; n = len(s)
+    while i < n:
+        c = s[i]
+        if s.startswith('"""', i):
+            j = s.find('"""', i + 3); j = n if j < 0 else j + 3; out.append(s[i:j]); i = j
+        elif c == '"':
+            j = i + 1
+            while j < n and s[j] != '"': j += 2 if s[j] == "\\" else 1
+            out.append(s[i:j + 1]); i = j + 1
+        elif s.startswith("//", i):
+            j = s.find("\n", i); i = n if j < 0 else j
+        elif s.startswith("/*", i):
+            j = s.find("*/", i + 2); i = n if j < 0 else j + 2; out.append(" ")
+        else: out.append(c); i += 1
+    return "".join(out)
+
+def balanced(s, i):
+    """s[i]=='(' -> index of matching ')'"""
+    d = 0; n = len(s)
+    while i < n:
+        c = s[i]
+        if c == '"':
+            i += 1
+            while i < n and s[i] != '"': i += 2 if s[i] == "\\" else 1
+        elif c in "([{": d += 1
+        elif c in ")]}":
+            d -= 1
+            if d == 0: return i
+        i += 1
+    return -1
+
+def split_top(s):
+    out = []; d = 0; cur = []; i = 0; n = len(s)
+    while i < n:
+        c = s[i]
+        if c == '"':
+            j = i + 1
+            while j < n and s[j] != '"': j += 2 if s[j] == "\\" else 1
+            cur.append(s[i:j + 1]); i = j + 1; continue
+        if c in "([{": d += 1
+        elif c in ")]}": d -= 1
+        if c == "," and d == 0: out.append("".join(cur).strip()); cur = []
+        else: cur.append(c)
+        i += 1
+    if "".join(cur).strip(): out.append("".join(cur).strip())
+    return out
+
+def kconsts(root):
+    consts = {}
+    for dp, _, fs in os.walk(root):
+        for f in fs:
+            if f.endswith(".kt"):
+                src = strip_comments(open(os.path.join(dp, f), encoding="utf-8", errors="replace").read())
+                for m in re.finditer(r'(?:const\s+)?val\s+(\w+)\s*(?::\s*String)?\s*=\s*((?:"(?:[^"\\\n]|\\.)*"\s*\+?\s*)+)', src):
+                    consts[m.group(1)] = m.group(2)
+    return consts
+
+def kstr(e, consts, depth=0):
+    """Kotlin string expression -> str | None"""
+    e = e.strip(); parts = split_plus(e); out = ""
+    for p in parts:
+        p = p.strip()
+        if len(p) >= 2 and p[0] == '"' and p[-1] == '"' and not p.startswith('"""'):
+            body = p[1:-1]
+            if "$" in body: return None
+            out += re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t"}.get(m.group(1), m.group(1)), body)
+        elif re.fullmatch(r"\w+", p) and p in consts and depth < 4:
+            v = kstr(consts[p], consts, depth + 1)
+            if v is None: return None
+            out += v
+        else: return None
+    return out
+
+def split_plus(e):
+    out = []; cur = []; i = 0; n = len(e); d = 0
+    while i < n:
+        c = e[i]
+        if c == '"':
+            j = i + 1
+            while j < n and e[j] != '"': j += 2 if e[j] == "\\" else 1
+            cur.append(e[i:j + 1]); i = j + 1; continue
+        if c in "([{": d += 1
+        elif c in ")]}": d -= 1
+        if c == "+" and d == 0: out.append("".join(cur)); cur = []
+        else: cur.append(c)
+        i += 1
+    out.append("".join(cur)); return out
+
+def parse_call(txt):
+    m = re.match(r"\s*([\w.]+)\s*\(", txt)
+    if not m: return None
+    end = balanced(txt, m.end() - 1)
+    if end < 0: return None
+    pos, named = [], {}
+    for a in split_top(txt[m.end():end]):
+        nm = re.match(r"(\w+)\s*=(?!=)\s*(.*)", a, re.S)
+        if nm: named[nm.group(1)] = nm.group(2).strip()
+        else: pos.append(a)
+    return m.group(1), pos, named
+
+ACC = dict(PUBLIC=1, PRIVATE=2, PROTECTED=4, STATIC=8, FINAL=0x10, SYNCHRONIZED=0x20, BRIDGE=0x40, VOLATILE=0x40,
+           VARARGS=0x80, TRANSIENT=0x80, NATIVE=0x100, INTERFACE=0x200, ABSTRACT=0x400, STRICT=0x800,
+           SYNTHETIC=0x1000, ANNOTATION=0x2000, ENUM=0x4000, CONSTRUCTOR=0x10000, DECLARED_SYNCHRONIZED=0x20000)
+
+def kfps(path, consts):
+    src = strip_comments(open(path, encoding="utf-8", errors="replace").read()); out = []
+    for m in re.finditer(r"(?:object|val)\s+(\w+)\s*(?::\s*Fingerprint\s*\(|=\s*Fingerprint\s*\()", src):
+        op = m.end() - 1; cl = balanced(src, op)
+        if cl < 0: continue
+        pos, named = [], {}
+        for a in split_top(src[op + 1:cl]):
+            nm = re.match(r"(\w+)\s*=(?!=)\s*(.*)", a, re.S)
+            if nm: named[nm.group(1)] = nm.group(2).strip()
+            else: pos.append(a)
+        out.append(dict(name=m.group(1), file=path, line=src.count("\n", 0, m.start()) + 1, named=named, pos=pos))
+    return out
+
+def klist(e):
+    e = (e or "").strip()
+    m = re.match(r"(?:listOf|arrayOf)\s*\(", e)
+    if not m: return None
+    return split_top(e[m.end():balanced(e, m.end() - 1)])
+
+def tdecl(decl):
+    if len(decl) == 1 and decl in PRIM: return "eq"
+    if decl[0] == "L" and decl.endswith(";"): return "eq"
+    if decl[0] == "L": return "sw"
+    if decl.endswith(";"): return "ew"
+    if decl[0] == "[":
+        el = decl.lstrip("[")
+        return "eq" if len(el) == 1 and el in PRIM else "sw"
+    return "ct"
+
+def tmatch(target, decl):
+    t = tdecl(decl)
+    return {"eq": target == decl, "sw": target.startswith(decl), "ew": target.endswith(decl), "ct": decl in target}[t]
+
+def smatch(target, s, comp="EQUALS"):
+    return {"EQUALS": target == s, "CONTAINS": s in target, "STARTS_WITH": target.startswith(s),
+            "ENDS_WITH": target.endswith(s)}.get(comp, target == s)
+
+def build_filter(txt, consts):
+    """-> dict(kind, ..., loc, desc) or None when unmodelled"""
+    c = parse_call(txt)
+    if not c: return dict(kind="unk", desc=txt[:60])
+    fn, pos, nm = c; fn = fn.split(".")[-1]
+    loc = nm.get("location"); lk = ("any", 0); approx = False
+    if loc:
+        if "MatchAfterImmediately" in loc: lk = ("imm", 0)
+        elif "MatchAfterWithin" in loc:
+            mm = re.search(r"\((\d+)", loc); lk = ("within", int(mm.group(1))) if mm else ("any", 0)
+        elif "MatchAfterAnywhere" in loc: pass
+        else: approx = True
+    def arg(i, key):
+        return nm.get(key) if key in nm else (pos[i] if len(pos) > i else None)
+    f = dict(loc=lk, approx=approx, desc=txt.strip().replace("\n", " ")[:90])
+    if fn == "string":
+        s = kstr(arg(0, "string") or "", consts)
+        if s is None: return dict(kind="unk", desc=f["desc"])
+        cmp = re.search(r"StringComparisonType\.(\w+)", txt); f.update(kind="string", s=s, cmp=cmp.group(1) if cmp else "EQUALS")
+    elif fn == "opcode":
+        mm = re.search(r"Opcode\.(\w+)", arg(0, "opcode") or "")
+        if not mm or mm.group(1) not in OPVAL: return dict(kind="unk", desc=f["desc"])
+        f.update(kind="opcode", op=OPVAL[mm.group(1)])
+    elif fn == "literal":
+        v = (arg(0, "literal") or arg(0, "value") or "").replace("_", "").rstrip("Ll")
+        try: f.update(kind="literal", v=int(v, 0))
+        except ValueError: return dict(kind="unk", desc=f["desc"])
+    elif fn in ("methodCall", "fieldAccess"):
+        d = {}
+        first = arg(0, "smali")
+        sm = kstr(first, consts) if first and "->" in (first or "") else None
+        if sm:
+            cl, rest = sm.split("->", 1)
+            nme = re.split(r"[(:]", rest)[0]
+            d["definingClass"] = cl; d["name"] = nme
+            if fn == "methodCall" and "(" in rest:
+                d["parameters"] = split_params(rest[len(nme):]); d["returnType"] = rest[rest.index(")") + 1:]
+            if fn == "fieldAccess" and ":" in rest: d["type"] = rest.split(":", 1)[1]
+        else:
+            keys = ("definingClass", "name", "returnType", "parameters") if fn == "methodCall" else ("definingClass", "name", "type")
+            for i, k in enumerate(keys):
+                v = arg(i, k)
+                if v is None or v == "null": continue
+                if k == "parameters":
+                    l = klist(v)
+                    if l is None: continue
+                    ps = [kstr(x, consts) for x in l]
+                    if None in ps: continue
+                    d[k] = ps
+                else:
+                    sv = kstr(v, consts)
+                    if sv is not None: d[k] = sv
+        f.update(kind="call" if fn == "methodCall" else "field", **d)
+    elif fn in ("checkCast", "newInstance"):
+        sv = kstr(arg(0, "type") or arg(0, "definingClass") or "", consts)
+        f.update(kind="cast" if fn == "checkCast" else "new", t=sv)
+    else: return dict(kind="unk", desc=f["desc"])
+    return f
+
+def fmatch(f, ins):
+    i, op, k, txt, lit = ins
+    kd = f["kind"]
+    if kd == "string": return op in (0x1a, 0x1b) and smatch(txt, f["s"], f["cmp"])
+    if kd == "opcode": return op == f["op"]
+    if kd == "literal": return lit is not None and lit == f["v"]
+    if kd == "cast": return op == 0x1f and (f["t"] is None or tmatch(txt, f["t"]))
+    if kd == "new": return op == 0x22 and (f["t"] is None or tmatch(txt, f["t"]))
+    if kd == "call":
+        if k != 'm': return False
+        c, rest = txt.split("->", 1); nme = rest[:rest.index("(")]; sig = rest[len(nme):]
+        if "definingClass" in f and not tmatch(c, f["definingClass"]): return False
+        if "name" in f and nme != f["name"]: return False
+        if "returnType" in f and not tmatch(sig[sig.index(")") + 1:], f["returnType"]): return False
+        if "parameters" in f:
+            ps = split_params(sig)
+            if len(ps) != len(f["parameters"]) or not all(tmatch(a, b) for a, b in zip(ps, f["parameters"])): return False
+        return True
+    if kd == "field":
+        if k != 'f': return False
+        c, rest = txt.split("->", 1); nme, ty = rest.split(":", 1)
+        if "definingClass" in f and not tmatch(c, f["definingClass"]): return False
+        if "name" in f and nme != f["name"]: return False
+        if "type" in f and not tmatch(ty, f["type"]): return False
+        return True
+    return False
+
+def run_filters(fs, ins):
+    """DFS over filters in order; returns (matched, deepest_filter_index_matched)"""
+    best = [0]; n = len(ins)
+    def go(fi, prev):
+        best[0] = max(best[0], fi)
+        if fi == len(fs): return True
+        f = fs[fi]; lk, v = f["loc"]
+        lo = prev + 1
+        hi = n - 1
+        if lk == "imm": hi = lo if fi else n - 1
+        elif lk == "within" and fi: hi = lo + v
+        for j in range(lo if fi else 0, min(hi, n - 1) + 1):
+            if fmatch(f, ins[j]) and go(fi + 1, j): return True
+        return False
+    return go(0, -1), best[0]
+
+def validate(ix, fp, consts):
+    nm = fp["named"]; pos = fp["pos"]; notes = []
+    # positional parameters are not used in the repo's style; named only
+    def g(k):
+        v = nm.get(k)
+        return kstr(v, consts) if v is not None else None
+    dc, name, rt = g("definingClass"), g("name"), g("returnType")
+    params = None
+    if "parameters" in nm:
+        l = klist(nm["parameters"])
+        params = [kstr(x, consts) for x in l] if l is not None else None
+        if params is not None and None in params: params = None; notes.append("params-unresolved")
+    acc = None
+    if "accessFlags" in nm:
+        names = re.findall(r"AccessFlags\.(\w+)", nm["accessFlags"]); acc = 0
+        for x in names: acc |= ACC.get(x, 0)
+    fl = []
+    if "filters" in nm:
+        for ft in klist(nm["filters"]) or []:
+            fl.append(build_filter(ft, consts))
+    strs = []
+    if "strings" in nm:
+        for x in klist(nm["strings"]) or []:
+            s = kstr(x, consts)
+            if s is None: notes.append("string-unresolved")
+            else: strs.append(s)
+    if "custom" in nm: notes.append("custom{} not evaluated")
+    unk = [f for f in fl if f["kind"] == "unk"]
+    if unk: notes.append("unmodelled filters skipped: " + "; ".join(f["desc"][:40] for f in unk[:2]))
+    if any(f.get("approx") for f in fl): notes.append("approx location")
+    fl = [f for f in fl if f["kind"] != "unk"]
+    where, args = [], []
+    if dc is not None:
+        t = tdecl(dc)
+        where.append({"eq": "cls=?", "sw": "cls like ? escape '\\'", "ew": "cls like ? escape '\\'", "ct": "instr(cls,?)>0"}[t])
+        args.append({"eq": dc, "sw": like(dc)[:-1] , "ew": like(dc)[1:], "ct": dc}[t])
+    if name is not None: where.append("name=?"); args.append(name)
+    if rt is not None:
+        t = tdecl(rt)
+        where.append({"eq": "ret=?", "sw": "ret like ? escape '\\'", "ew": "ret like ? escape '\\'", "ct": "instr(ret,?)>0"}[t])
+        args.append({"eq": rt, "sw": like(rt)[:-1], "ew": like(rt)[1:], "ct": rt}[t])
+    if params is not None: where.append("np=?"); args.append(len(params))
+    # narrow by exact string xrefs (most selective), else by exact call/field text
+    narrow = None
+    for s in strs + [f["s"] for f in fl if f["kind"] == "string" and f["cmp"] == "EQUALS"]:
+        narrow = ("select x.mid from x join ref r using(rid) where r.kind='s' and r.text=?", s); break
+    if not narrow:
+        for f in fl:
+            if f["kind"] in ("call", "field") and f.get("name") and f.get("definingClass") and tdecl(f["definingClass"]) == "eq":
+                narrow = ("select x.mid from x join ref r using(rid) where r.kind=? and r.cls=? and r.name=?",
+                          (('m' if f["kind"] == "call" else 'f'), f["definingClass"], f["name"])); break
+    if narrow:
+        where.append("mid in (%s)" % narrow[0]); args.extend(narrow[1] if isinstance(narrow[1], tuple) else (narrow[1],))
+    sql = "select * from meth where off>0" + "".join(" and " + w for w in where) + " limit 1501"
+    cands = ix.q(sql, *args)
+    if len(cands) > 1500: return "TOO_BROAD", "%d+ candidates after narrowing; add class/name/string for a verdict" % 1500, notes
+    if params is not None: cands = [c for c in cands if len(split_params(c[4])) == len(params) and all(tmatch(a, b) for a, b in zip(split_params(c[4]), params))]
+    if acc is not None: cands = [c for c in cands if (c[7] & 0x1ffff & ~0x20000) == acc or (c[7] & 0xffff) == (acc & 0xffff)]
+    if not cands: return "NONE", "no method with that class/name/return/params/access", notes
+    ok = []; best = (-1, None)
+    for c in cands[:1500]:
+        ins = ix.dex(c[1]).decode(c[8])
+        sset = {t for _, op, k, t, _ in ins if k == 's'}
+        if any(s not in sset for s in strs): continue
+        m, depth = run_filters(fl, ins) if fl else (True, 0)
+        if m: ok.append(c)
+        elif depth > best[0]: best = (depth, c, fl[depth]["desc"] if depth < len(fl) else "")
+    if len(ok) == 1: return "OK", fmt_m(ok[0]), notes
+    if len(ok) > 1: return "AMBIG", "%d matches e.g. %s" % (len(ok), fmt_m(ok[0])), notes
+    if best[1]: return "NONE", "closest %s stuck at filter #%d: %s" % (fmt_m(best[1]), best[0] + 1, best[2]), notes
+    return "NONE", "%d candidates, none has all strings" % len(cands), notes
+
+def cmd_fp(ix, a):
+    files = []
+    if os.path.isdir(a.text):
+        for dp, _, fs in os.walk(a.text): files += [os.path.join(dp, f) for f in fs if f.endswith(".kt")]
+    else: files = [a.text]
+    root = a.consts or (a.text if os.path.isdir(a.text) else os.path.dirname(os.path.abspath(a.text)))
+    consts = kconsts(root); cnt = {}; shown = 0
+    for p in sorted(files):
+        for fp in kfps(p, consts):
+            if a.k and not re.search(a.k, fp["name"]): continue
+            st, msg, notes = validate(ix, fp, consts)
+            if notes and st == "OK": st = "PARTIAL"
+            cnt[st] = cnt.get(st, 0) + 1
+            if st != "OK" or a.v:
+                if shown < a.n:
+                    print("%-8s %s  (%s:%d)\n         %s%s" % (st, fp["name"], os.path.relpath(p), fp["line"], msg,
+                          ("  [" + "; ".join(notes) + "]") if notes else "")); shown += 1
+    print("summary:", ", ".join("%s=%d" % kv for kv in sorted(cnt.items())) or "no fingerprints found")
+    sys.exit(2 if cnt.get("NONE") or cnt.get("TOO_BROAD") else 0)
+
+def main():
+    ap = argparse.ArgumentParser(prog="mre.py"); ap.add_argument("--apk", default=os.environ.get("MRE_APK"))
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    for c in ("index", "str", "cls", "meth", "refs", "dis", "fp"):
+        s = sp.add_parser(c)
+        if c != "index": s.add_argument("text")
+        else: s.add_argument("text", nargs="?")
+        s.add_argument("-n", type=int, default=20 if c != "dis" else 300)
+        if c == "str": s.add_argument("-x", dest="exact", action="store_true"); s.add_argument("-r", dest="regex", action="store_true")
+        if c == "fp": s.add_argument("-k"); s.add_argument("-v", action="store_true"); s.add_argument("--consts")
+    a = ap.parse_args()
+    apk = a.apk or (a.text if a.cmd == "index" else None)
+    if a.cmd == "index" and a.text: apk = a.text
+    if not apk or not os.path.exists(apk): sys.exit("set --apk or $MRE_APK to an existing APK")
+    ix = Idx(apk)
+    {"index": lambda *_: print("ok", ix.base), "str": cmd_str, "cls": cmd_cls, "meth": cmd_meth, "refs": cmd_refs,
+     "dis": cmd_dis, "fp": cmd_fp}[a.cmd](ix, a)
+
+if __name__ == "__main__":
+    main()
