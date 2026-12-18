@@ -625,12 +625,12 @@ def validate(ix, fp, consts):
     if dc is not None:
         t = tdecl(dc)
         where.append({"eq": "cls=?", "sw": "cls like ? escape '\\'", "ew": "cls like ? escape '\\'", "ct": "instr(cls,?)>0"}[t])
-        args.append({"eq": dc, "sw": like(dc)[:-1] , "ew": like(dc)[1:], "ct": dc}[t])
+        args.append({"eq": dc, "sw": like(dc)[1:], "ew": like(dc)[:-1], "ct": dc}[t])
     if name is not None: where.append("name=?"); args.append(name)
     if rt is not None:
         t = tdecl(rt)
         where.append({"eq": "ret=?", "sw": "ret like ? escape '\\'", "ew": "ret like ? escape '\\'", "ct": "instr(ret,?)>0"}[t])
-        args.append({"eq": rt, "sw": like(rt)[:-1], "ew": like(rt)[1:], "ct": rt}[t])
+        args.append({"eq": rt, "sw": like(rt)[1:], "ew": like(rt)[:-1], "ct": rt}[t])
     if params is not None: where.append("np=?"); args.append(len(params))
     # narrow by exact string xrefs (most selective), else by exact call/field text
     narrow = None

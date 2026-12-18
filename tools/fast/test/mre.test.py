@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline tests for mre.py matcher semantics (no APK needed)."""
-import importlib.util, os, sys
+import importlib.util, os, sys, tempfile
 here = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("mre", os.path.join(here, "..", "mre.py"))
 mre = importlib.util.module_from_spec(spec); spec.loader.exec_module(mre)
@@ -38,7 +38,19 @@ check("isStatic false rejects static",   not mre.acc_ok(0x9, None, False))
 check("exact accessFlags still exact",   mre.acc_ok(0x1, 0x1, None) and not mre.acc_ok(0x9, 0x1, None))
 
 kt = 'val F = Fingerprint(\n    definingClass = "Lx;",\n    isStatic = true,\n    name = "m",\n)\n'
-p = "/tmp/_mre_fp.kt"; open(p, "w").write(kt)
+p = os.path.join(tempfile.mkdtemp(), "_mre_fp.kt"); open(p, "w").write(kt)
 fps = mre.kfps(p, {})
 check("parser keeps isStatic", bool(fps) and fps[0]["named"].get("isStatic", "").strip().startswith("true"))
+
+# class/return type declarations: sw must be prefix%, ew must be %suffix (they were swapped)
+import sqlite3
+db = sqlite3.connect(":memory:"); db.execute("create table t(v)")
+for v in ("Landroidx/compose/ui/graphics/X;", "Lcom/other/Y;", "Ljunk/Landroidx/compose/ui/graphics/"):
+    db.execute("insert into t values(?)", (v,))
+def rows(arg): return db.execute("select count(*) from t where v like ? escape '\\'", (arg,)).fetchone()[0]
+dc = "Landroidx/compose/ui/graphics/"
+check("sw is prefixes", rows(mre.like(dc)[1:]) == 1)
+check("ew is suffix",   rows(mre.like(dc)[:-1]) == 1)
+check("sw/ew are distinct", mre.like(dc)[1:] != mre.like(dc)[:-1])
+check("tdecl/tmatch sw", mre.tmatch(dc + "X;", dc) and mre.tdecl(dc) == "sw")
 sys.exit(1 if fails else 0)
