@@ -528,7 +528,11 @@ def build_filter(txt, consts):
     else: return dict(kind="unk", desc=f["desc"])
     return f
 
-def fmatch(f, ins):
+def dcm(c, decl, cls):
+    """definingClass check; "this" means the class of the method being matched (engine rule)."""
+    return (cls is None or c == cls) if decl == "this" else tmatch(c, decl)
+
+def fmatch(f, ins, cls=None):
     i, op, k, txt, lit = ins
     kd = f["kind"]
     if kd == "string": return op in (0x1a, 0x1b) and smatch(txt, f["s"], f["cmp"])
@@ -539,7 +543,7 @@ def fmatch(f, ins):
     if kd == "call":
         if k != 'm': return False
         c, rest = txt.split("->", 1); nme = rest[:rest.index("(")]; sig = rest[len(nme):]
-        if "definingClass" in f and not tmatch(c, f["definingClass"]): return False
+        if "definingClass" in f and not dcm(c, f["definingClass"], cls): return False
         if "name" in f and nme != f["name"]: return False
         if "returnType" in f and not tmatch(sig[sig.index(")") + 1:], f["returnType"]): return False
         if "parameters" in f:
@@ -549,7 +553,7 @@ def fmatch(f, ins):
     if kd == "field":
         if k != 'f': return False
         c, rest = txt.split("->", 1); nme, ty = rest.split(":", 1)
-        if "definingClass" in f and not tmatch(c, f["definingClass"]): return False
+        if "definingClass" in f and not dcm(c, f["definingClass"], cls): return False
         if "name" in f and nme != f["name"]: return False
         if "type" in f and not tmatch(ty, f["type"]): return False
         return True
@@ -568,7 +572,7 @@ def loc_range(lk, v, prev, n):
     if lk == "bwithin": return range(prev - 1, max(-1, prev - v - 2), -1) if prev >= 0 else range(0)
     return range(prev + 1, n)
 
-def run_filters(fs, ins):
+def run_filters(fs, ins, cls=None):
     """DFS over filters in order, like the engine (backtracking, direction per location);
     returns (matched, deepest_filter_index_matched)"""
     best = [0]; n = len(ins)
@@ -577,7 +581,7 @@ def run_filters(fs, ins):
         if fi == len(fs): return True
         f = fs[fi]; lk, v = f["loc"]
         for j in loc_range(lk, v, prev, n):
-            if fmatch(f, ins[j]) and go(fi + 1, j): return True
+            if fmatch(f, ins[j], cls) and go(fi + 1, j): return True
         return False
     return go(0, -1), best[0]
 
@@ -654,7 +658,7 @@ def validate(ix, fp, consts):
         ins = ix.dex(c[1]).decode(c[8])
         sset = {t for _, op, k, t, _ in ins if k == 's'}
         if any(s not in sset for s in strs): continue
-        m, depth = run_filters(fl, ins) if fl else (True, 0)
+        m, depth = run_filters(fl, ins, c[2]) if fl else (True, 0)
         if m: ok.append(c)
         elif depth > best[0]: best = (depth, c, fl[depth]["desc"] if depth < len(fl) else "")
     if len(ok) == 1: return "OK", fmt_m(ok[0]), notes

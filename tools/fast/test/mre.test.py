@@ -32,6 +32,10 @@ check("backtracking",             ok([f(1), f(3), f(2, "bany")], code))
 dup = ins(9, 7, 9, 8)
 check("before anywhere picks closest, retries", ok([f(8), f(9, "bany"), f(7, "bany")], dup))
 
+def cf(txt, dc): return [dict(kind="call", definingClass=dc, loc=("any", 0), approx=False, desc="c")], [(0, 0x6e, 'm', txt, None)]
+fs, code = cf("Lfoo/A;->bar()V", "this")
+check("this: same class matches",   mre.run_filters(fs, code, "Lfoo/A;")[0])
+check("this: other class rejected", not mre.run_filters(fs, code, "Lfoo/B;")[0])
 check("isStatic true needs STATIC bit",  mre.acc_ok(0x9, None, True) and not mre.acc_ok(0x1, None, True))
 check("isStatic ignores other bits",     mre.acc_ok(0x1 | 0x8 | 0x10000, None, True) and mre.acc_ok(0x10, None, False))
 check("isStatic false rejects static",   not mre.acc_ok(0x9, None, False))
