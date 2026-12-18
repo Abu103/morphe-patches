@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Offline test for mp-ci.sh using a fake gh. Run: bash tools/fast/test/mp-ci.test.sh
 set -uo pipefail
-here=$(cd "$(dirname "$0")" && pwd); T=$(mktemp -d); pass=0; fail=0
+here=$(cd "$(dirname "$0")" && pwd); T=$(cygpath -m "$(mktemp -d)"); pass=0; fail=0
 git init -q --bare "$T/origin.git"; git init -q "$T/w"; cd "$T/w"; git config user.email t@t; git config user.name t
 git remote add origin "$T/origin.git"; echo a > a; git add a; git commit -qm a; git branch -M fix-x; git push -q origin fix-x
 export FAKE_DIR=$T/fake PATH="$here:$PATH" MP_ALLOW_ANY_REPO=1; mkdir -p "$FAKE_DIR"; ln -sf "$here/fake-gh" "$here/gh"
