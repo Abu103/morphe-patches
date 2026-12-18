@@ -47,7 +47,7 @@ while :; do
 done
 if [[ $cc == success ]]; then
   gh run download "$id" -R "$REPO" -D "$out/artifact" >/dev/null
-  art=$(find "$out/artifact" -type f | head -5 | tr '\n' ' ')
+  art=$(find "$out/artifact" -maxdepth 1 -type f -o -type d | head -5 | tr '\n' ' ' || true)
   printf '{"sha":"%s","branch":"%s","run":%s,"url":"%s","conclusion":"success","artifact_dir":"%s/artifact"}\n' "$sha" "$branch" "$id" "$url" "$out" > "$out/ci.json"
   echo "CI_OK sha=$sha run=$id url=$url artifacts=$art"; exit 0
 fi
