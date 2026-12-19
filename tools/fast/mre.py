@@ -181,6 +181,73 @@ def sha256(path):
 def split_params(sig):
     return re.findall(r"\[*(?:[BCDFIJSZV]|L[^;]+;)", sig[1:sig.index(")")])
 
+def strpool(d, p):
+    """ResStringPool at p -> list[str]."""
+    t, hs, sz = struct.unpack_from("<HHI", d, p)
+    assert t == 1, "not a string pool"
+    cnt, sty, fl, ss, ys = struct.unpack_from("<5I", d, p + 8)
+    utf8 = bool(fl & 0x100); out = []
+    for i in range(cnt):
+        q = p + ss + struct.unpack_from("<I", d, p + hs + 4 * i)[0]
+        if utf8:
+            l = d[q]; q += 1
+            if l & 0x80: q += 1
+            bl = d[q]; q += 1
+            if bl & 0x80: bl = ((bl & 0x7f) << 8) | d[q]; q += 1
+            out.append(d[q:q + bl].decode("utf-8", "replace"))
+        else:
+            l = struct.unpack_from("<H", d, q)[0]; q += 2
+            if l & 0x8000: l = ((l & 0x7fff) << 16) | struct.unpack_from("<H", d, q)[0]; q += 2
+            out.append(d[q:q + 2 * l].decode("utf-16le", "replace"))
+    return out
+
+class ResTable:
+    """Minimal resources.arsc reader: resource id for a type name + entry name (stdlib only)."""
+    def __init__(self, data):
+        self.d = data; self.packages = []
+        t, hs, sz = struct.unpack_from("<HHI", data, 0)
+        assert t == 2, "not an ARSC"
+        p = hs
+        while p + 8 <= len(data):
+            t, hs2, sz2 = struct.unpack_from("<HHI", data, p)
+            if sz2 == 0: break
+            if t == 0x0200:
+                pid = struct.unpack_from("<I", data, p + 8)[0]
+                tso, kso = struct.unpack_from("<I", data, p + 268)[0], struct.unpack_from("<I", data, p + 276)[0]
+                types = strpool(data, p + tso); keys = strpool(data, p + kso)
+                entries = {}
+                q = p + hs2
+                while q + 8 <= p + sz2:
+                    t3, hs3, sz3 = struct.unpack_from("<HHI", data, q)
+                    if sz3 == 0: break
+                    if t3 == 0x0201:   # RES_TABLE_TYPE_TYPE (0x0202 is the type spec)
+                        tid, flags = data[q + 8], data[q + 9]
+                        ec, es = struct.unpack_from("<II", data, q + 12)
+                        if flags & 1:   # sparse: (uint16 idx, uint16 offset/4) pairs
+                            for i in range(ec):
+                                idx, off16 = struct.unpack_from("<HH", data, q + hs3 + 4 * i)
+                                if off16 == 0xffff: continue
+                                e = q + es + off16 * 4
+                                k = struct.unpack_from("<I", data, e + 4)[0]
+                                entries.setdefault((tid, k), (pid << 24) | (tid << 16) | idx)
+                        else:
+                            for i in range(ec):
+                                off = struct.unpack_from("<I", data, q + hs3 + 4 * i)[0]
+                                if off == 0xffffffff: continue
+                                e = q + es + off
+                                k = struct.unpack_from("<I", data, e + 4)[0]
+                                entries.setdefault((tid, k), (pid << 24) | (tid << 16) | i)
+                    q += sz3
+                self.packages.append((types, keys, entries))
+            p += sz2
+    def id(self, type_name, entry_name):
+        # type ids are 1-based, the type string pool is 0-based; key indexes are the pool index.
+        for types, keys, entries in self.packages:
+            if type_name not in types or entry_name not in keys: continue
+            v = entries.get((types.index(type_name) + 1, keys.index(entry_name)))
+            if v is not None: return v
+        return None
+
 def build(apk):
     sha = sha256(apk); base = os.path.join(cache_dir(), sha[:16]); os.makedirs(base, exist_ok=True)
     dbp = os.path.join(base, "idx.sqlite")
@@ -249,7 +316,7 @@ def build(apk):
     db.executemany("insert into x values(?,?)", xrows)
     db.executescript("create index xr on x(rid); create index xm on x(mid); create index rt on ref(text);"
                      "create index mn on meth(name); create index mc on meth(cls); create index rk on ref(kind,name);")
-    db.execute("insert into meta values('done',?)", (json.dumps({"dex": names, "apk": os.path.basename(apk), "sha": sha}),))
+    db.execute("insert into meta values('done',?)", (json.dumps({"dex": names, "apk": os.path.basename(apk), "apk_path": os.path.abspath(apk), "sha": sha}),))
     db.commit(); db.close()
     print("indexed %s in %.0fs -> %s" % (os.path.basename(apk), time.time() - t0, base), file=sys.stderr)
     return base
@@ -257,12 +324,20 @@ def build(apk):
 class Idx:
     def __init__(self, apk):
         self.base = build(apk); self.db = sqlite3.connect(os.path.join(self.base, "idx.sqlite"))
-        self.names = json.loads(self.db.execute("select v from meta where k='done'").fetchone()[0])["dex"]
-        self._dex = {}
+        meta = json.loads(self.db.execute("select v from meta where k='done'").fetchone()[0])
+        self.names = meta["dex"]; self.apk_path = meta.get("apk_path") or apk
+        self._dex = {}; self._res = None
     def dex(self, i):
         if i not in self._dex: self._dex[i] = Dex(os.path.join(self.base, self.names[i]))
         return self._dex[i]
     def q(self, sql, *a): return self.db.execute(sql, a).fetchall()
+    def resource_id(self, type_name, entry_name):
+        """Resource id from resources.arsc of the indexed APK, or None."""
+        if self._res is None:
+            try:
+                with zipfile.ZipFile(self.apk_path) as z: self._res = ResTable(z.read("resources.arsc"))
+            except (OSError, KeyError, zipfile.BadZipFile, AssertionError): self._res = False
+        return self._res.id(type_name, entry_name) if self._res else None
 
 def fmt_m(r): return "%s->%s%s" % (r[2], r[3], r[4])   # row of meth
 
@@ -495,10 +570,10 @@ def smatch(target, s, comp="EQUALS"):
     return {"EQUALS": target == s, "CONTAINS": s in target, "STARTS_WITH": target.startswith(s),
             "ENDS_WITH": target.endswith(s)}.get(comp, target == s)
 
-def build_filter(txt, consts=None, ev=None):
+def build_filter(txt, consts=None, ev=None, resid=None):
     """-> dict(kind, ..., loc, desc) or None when unmodelled.
     consts/ev: value source; strings and type args are evaluated through ev (which itself falls back
-    to consts for plain literals)."""
+    to consts for plain literals). resid(type_name, entry_name) -> int|None resolves resourceLiteral."""
     c = parse_call(txt)
     if not c: return dict(kind="unk", desc=txt[:60])
     fn, pos, nm = c; fn = fn.split(".")[-1]
@@ -573,6 +648,19 @@ def build_filter(txt, consts=None, ev=None):
     elif fn in ("checkCast", "newInstance"):
         sv = evs(0, "type") or evs(0, "definingClass")
         f.update(kind="cast" if fn == "checkCast" else "new", t=sv)
+    elif fn == "resourceLiteral":
+        ty = (arg(0, "type") or "").split(".")[-1].lower(); rn = evs(1, "name")
+        if not ty or rn is None: return dict(kind="unk", desc=f["desc"])
+        rid = resid(ty, rn) if resid else None
+        exc = (arg(2, "exceptionIfResourceNotFound") or "true").strip() != "false"
+        if rid is None:
+            if exc: return dict(kind="unk", desc=f["desc"] + " [resource not found]")
+            return dict(kind="never", desc=f["desc"])
+        f.update(kind="reslit", v=rid)
+    elif fn == "anyInstruction":
+        subs = [build_filter(x, consts, ev, resid) for x in pos]
+        if not subs or any(s["kind"] == "unk" for s in subs): return dict(kind="unk", desc=f["desc"])
+        f.update(kind="any", subs=subs)
     else: return dict(kind="unk", desc=f["desc"])
     return f
 
@@ -593,6 +681,9 @@ def fmatch(f, ins, cls=None):
     if kd == "string": return op in (0x1a, 0x1b) and smatch(txt, f["s"], f["cmp"])
     if kd == "opcode": return op == f["op"]
     if kd == "literal": return lit is not None and lit == f["v"]
+    if kd == "reslit": return lit is not None and lit == f["v"]
+    if kd == "never": return False
+    if kd == "any": return any(fmatch(s, ins, cls) for s in f["subs"])
     if kd == "cast": return op == 0x1f and (f["t"] is None or tmatch(txt, f["t"]))
     if kd == "new": return op == 0x22 and (f["t"] is None or tmatch(txt, f["t"]))
     if kd == "call":
@@ -696,7 +787,7 @@ class Resolver:
         # substitution: WORD.rest where WORD is a const/getter/assign (e.g. a local val holding
         # a methodReference), re-evaluate with WORD replaced by its expression
         m = re.match(r"(\w+)([.\[])", e)
-        if m and m.group(1) in self.consts or (m.group(1) in set(self.getters) | set(self.assigns)):
+        if m and (m.group(1) in self.consts or m.group(1) in self.getters or m.group(1) in self.assigns):
             key = m.group(1)
             sub = (self.consts[key] if key in self.consts
                    else self.getters.get(key) or self.assigns.get(key))
@@ -802,7 +893,7 @@ def validate(ix, fp, res=None):
     fl = []
     if "filters" in nm:
         for ft in klist(nm["filters"]) or []:
-            fl.append(build_filter(ft, None, ev))
+            fl.append(build_filter(ft, None, ev, res.ix.resource_id if res else None))
     strs = []
     if "strings" in nm:
         for x in klist(nm["strings"]) or []:

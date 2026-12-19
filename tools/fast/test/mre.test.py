@@ -89,4 +89,42 @@ ch.getters = {}; ch.consts = {}
 ch.matches = {"BottomNavBarFingerprint": {"method": ("Lnav/A;", "a", "(Lmod/If;)V"), "matches": [], "ins": [(0, 0x6e, 'm', "Lcnt/Mod;->drawWithContent(Lq7z;Lkotlin/jvm/functions/Function1;)Lq7z;", None)], "filter_idxs": [0]}}
 ch.match = lambda name: ch.matches.get(name)
 check("two-hop chain via local val", ch.property("modifierType") == "Lq7z;")
+
+# anyInstruction: OR of its sub-filters; resourceLiteral: literal id from resources.arsc
+op_f = dict(kind="opcode", op=0x12, loc=("any",0), approx=False, desc="c4")
+op_g = dict(kind="opcode", op=0x13, loc=("any",0), approx=False, desc="c16")
+anyf = dict(kind="any", subs=[op_f, op_g], loc=("any",0), approx=False, desc="any")
+check("any matches first sub",  mre.fmatch(anyf, (0, 0x12, None, None, 7)))
+check("any matches second sub", mre.fmatch(anyf, (0, 0x13, None, None, 300)))
+check("any rejects when none",  not mre.fmatch(anyf, (0, 0x0e, 'm', "Lx;->y()V", None)))
+never = dict(kind="never", loc=("any",0), approx=False, desc="never")
+check("resource missing + exceptionIfResourceNotFound=false never matches", not mre.fmatch(never, (0, 0x14, None, None, 0x7f010000)))
+reslit = dict(kind="reslit", v=0x7f010000, loc=("any",0), approx=False, desc="res")
+check("resourceLiteral matches its id",  mre.fmatch(reslit, (0, 0x14, None, None, 0x7f010000)))
+check("resourceLiteral rejects others",   not mre.fmatch(reslit, (0, 0x14, None, None, 0x7f010001)))
+
+# synthetic resources.arsc: one package, type "string", key "app_name", one entry -> 0x7f010000
+import struct
+def pool(strs):
+    data = b""; offs = []
+    for s in strs:
+        offs.append(len(data)); data += struct.pack("<H", len(s)) + s.encode("utf-16le") + b"\0\0"
+    hs = 28; start = hs + 4 * len(strs)
+    return struct.pack("<HHIIIIII", 1, 28, start + len(data), len(strs), 0, 0, start, 0) + \
+           b"".join(struct.pack("<I", o) for o in offs) + data
+def chunk(t, hs, head_body):
+    """t/hs plus a body that already includes everything after the 8-byte chunk header."""
+    return struct.pack("<HHI", t, hs, 8 + len(head_body)) + head_body
+tp = pool(["string"]); kp = pool(["app_name"])
+t_body = struct.pack("<BBHII", 1, 0, 0, 1, 88) + bytes(64) + struct.pack("<I", 0) + \
+         struct.pack("<HHI", 8, 0, 0) + struct.pack("<HBBI", 8, 0, 3, 0x7f010000)
+type_chunk = chunk(0x0201, 84, t_body[8 - 8:])  # header size 84: fields + config, then offsets + entry
+pkg_body = tp + kp + type_chunk
+pkg_head = struct.pack("<I", 0x7f) + "synthetic".encode("utf-16le").ljust(256, b"\0") + \
+           struct.pack("<IIII", 288, 1, 288 + len(tp), 1) + bytes(4) + pkg_body
+pkg = chunk(0x0200, 288, pkg_head)
+arsc = struct.pack("<HHII", 2, 12, 12 + len(pkg), 1) + pkg
+rt = mre.ResTable(arsc)
+check("ARSC synthetic lookup", rt.id("string", "app_name") == 0x7f010000)
+check("ARSC synthetic missing", rt.id("string", "nope") is None)
 sys.exit(1 if fails else 0)
