@@ -373,16 +373,50 @@ def kconsts(root):
         for f in fs:
             if f.endswith(".kt"):
                 src = strip_comments(open(os.path.join(dp, f), encoding="utf-8", errors="replace").read())
-                for m in re.finditer(r'(?:const\s+)?val\s+(\w+)\s*(?::\s*String)?\s*=\s*((?:"(?:[^"\\\n]|\\.)*"\s*\+?\s*)+)', src):
+                for m in re.finditer(r'(?:const\s+)?val\s+(\w+)\s*(?::\s*String)?\s*=\s*((?:"(?:[^"\\\n]|\\.)*"\s*\+?\s*|\$\$"(?:[^"\\\n]|\\.)*"\s*\+?\s*)+)', src):
                     consts[m.group(1)] = m.group(2)
     return consts
 
+def kprops(files):
+    """Collect single-expression values from .kt files: getter (val X get() = EXPR) and
+    lateinit-var assignments (X = EXPR) set in patch execute, as in `modifierType`."""
+    getters, assigns = {}, {}
+    for p in files:
+        src = strip_comments(open(p, encoding="utf-8", errors="replace").read())
+        # getter: "val X (...) get() = EXPR" (newlines between name and get() are fine)
+        for m in re.finditer(r'\b(?:val|var)\s+(\w+)\b\s*(?::\s*String\s*)?get\(\)\s*=\s*([^\n]+)', src, re.S):
+            getters[m.group(1)] = m.group(2).strip()
+        # local val in an execute block: "val X = EXPR" (or `lateinit var X` set later).
+        # Skip lambda-receiver locals (it.this.) — not resolvable here.
+        late = set(re.findall(r'lateinit\s+var\s+(\w+)', src))
+        for m in re.finditer(r'^\s*val\s+(\w+)\s*=\s*([^\n]+)\s*$', src, re.M):
+            rhs = m.group(2).strip()
+            if rhs.startswith(("it.", "this.", "it[")): continue
+            if m.group(1) not in assigns:
+                assigns[m.group(1)] = rhs
+        # lateinit assignments override same-named locals from other files.
+        for m in re.finditer(r'^\s*(\w+)\s*=\s*([^\n]+)\s*$', src, re.M):
+            if m.group(1) in late:
+                assigns[m.group(1)] = m.group(2).strip()
+    return getters, assigns
+
 def kstr(e, consts, depth=0):
-    """Kotlin string expression -> str | None"""
+    """Kotlin string expression -> str | None. Handles "lit", $$"raw" ($ literal, $${x} const interp), + concat."""
     e = e.strip(); parts = split_plus(e); out = ""
     for p in parts:
         p = p.strip()
-        if len(p) >= 2 and p[0] == '"' and p[-1] == '"' and not p.startswith('"""'):
+        if p.startswith('$$"') and p.endswith('"') and len(p) > 3:
+            body = p[3:-1]; i = 0
+            while i < len(body):
+                j = body.find("$${", i)
+                if j < 0: out += body[i:]; break
+                out += body[i:j]
+                k = body.find("}", j + 3)
+                if k < 0 or '"' in body[j + 3:k]: return None
+                v = kstr(body[j + 3:k], consts, depth + 1)
+                if v is None: return None
+                out += v; i = k + 1
+        elif len(p) >= 2 and p[0] == '"' and p[-1] == '"' and not p.startswith('"""'):
             body = p[1:-1]
             if "$" in body: return None
             out += re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t"}.get(m.group(1), m.group(1)), body)
@@ -461,8 +495,10 @@ def smatch(target, s, comp="EQUALS"):
     return {"EQUALS": target == s, "CONTAINS": s in target, "STARTS_WITH": target.startswith(s),
             "ENDS_WITH": target.endswith(s)}.get(comp, target == s)
 
-def build_filter(txt, consts):
-    """-> dict(kind, ..., loc, desc) or None when unmodelled"""
+def build_filter(txt, consts=None, ev=None):
+    """-> dict(kind, ..., loc, desc) or None when unmodelled.
+    consts/ev: value source; strings and type args are evaluated through ev (which itself falls back
+    to consts for plain literals)."""
     c = parse_call(txt)
     if not c: return dict(kind="unk", desc=txt[:60])
     fn, pos, nm = c; fn = fn.split(".")[-1]
@@ -483,9 +519,16 @@ def build_filter(txt, consts):
         else: approx = True
     def arg(i, key):
         return nm.get(key) if key in nm else (pos[i] if len(pos) > i else None)
+    def evs(i, key):
+        v = arg(i, key)
+        if v is None: return None
+        if ev: 
+            r = ev(v)
+            return r if isinstance(r, str) else None
+        return kstr(v, consts or {})
     f = dict(loc=lk, approx=approx, desc=txt.strip().replace("\n", " ")[:90])
     if fn == "string":
-        s = kstr(arg(0, "string") or "", consts)
+        s = evs(0, "string")
         if s is None: return dict(kind="unk", desc=f["desc"])
         cmp = re.search(r"StringComparisonType\.(\w+)", txt); f.update(kind="string", s=s, cmp=cmp.group(1) if cmp else "EQUALS")
     elif fn == "opcode":
@@ -499,7 +542,7 @@ def build_filter(txt, consts):
     elif fn in ("methodCall", "fieldAccess"):
         d = {}
         first = arg(0, "smali")
-        sm = kstr(first, consts) if first and "->" in (first or "") else None
+        sm = evs(0, "smali") if first and "->" in (first or "") else None
         if sm:
             cl, rest = sm.split("->", 1)
             nme = re.split(r"[(:]", rest)[0]
@@ -513,20 +556,32 @@ def build_filter(txt, consts):
                 v = arg(i, k)
                 if v is None or v == "null": continue
                 if k == "parameters":
-                    l = klist(v)
-                    if l is None: continue
-                    ps = [kstr(x, consts) for x in l]
-                    if None in ps: continue
-                    d[k] = ps
+                    l = None
+                    if ev:
+                        r = ev(v)
+                        if isinstance(r, list): l = r
+                    if l is None:
+                        kl = v.strip()
+                        if kl.startswith("{") and kl.endswith("}"): kl = kl[1:-1].strip()
+                        l = klist(kl) and [evs2(x, ev, consts) for x in klist(kl) or []]
+                    if l is None or any(x is None for x in l): continue
+                    d[k] = l
                 else:
-                    sv = kstr(v, consts)
+                    sv = evs(i, k)
                     if sv is not None: d[k] = sv
         f.update(kind="call" if fn == "methodCall" else "field", **d)
     elif fn in ("checkCast", "newInstance"):
-        sv = kstr(arg(0, "type") or arg(0, "definingClass") or "", consts)
+        sv = evs(0, "type") or evs(0, "definingClass")
         f.update(kind="cast" if fn == "checkCast" else "new", t=sv)
     else: return dict(kind="unk", desc=f["desc"])
     return f
+
+def evs2(x, ev, consts):
+    if ev:
+        r = ev(x)
+        if isinstance(r, str): return r
+        return None
+    return kstr(x, consts or {})
 
 def dcm(c, decl, cls):
     """definingClass check; "this" means the class of the method being matched (engine rule)."""
@@ -572,18 +627,21 @@ def loc_range(lk, v, prev, n):
     if lk == "bwithin": return range(prev - 1, max(-1, prev - v - 2), -1) if prev >= 0 else range(0)
     return range(prev + 1, n)
 
-def run_filters(fs, ins, cls=None):
+def run_filters(fs, ins, cls=None, want_idx=False):
     """DFS over filters in order, like the engine (backtracking, direction per location);
-    returns (matched, deepest_filter_index_matched)"""
-    best = [0]; n = len(ins)
+    returns (matched, deepest_filter_index_matched) or with want_idx (matched, depth, indexes)
+    where indexes is the list of matched instruction indexes per filter on success."""
+    best = [0]; n = len(ins); idxs = [None] * len(fs)
     def go(fi, prev):
         best[0] = max(best[0], fi)
         if fi == len(fs): return True
         f = fs[fi]; lk, v = f["loc"]
         for j in loc_range(lk, v, prev, n):
-            if fmatch(f, ins[j], cls) and go(fi + 1, j): return True
+            if fmatch(f, ins[j], cls) and go(fi + 1, j):
+                idxs[fi] = j; return True
         return False
-    return go(0, -1), best[0]
+    m = go(0, -1)
+    return (m, best[0]) if not want_idx else (m, best[0], idxs)
 
 def acc_ok(flags, acc, is_static):
     """accessFlags compares all bits (exact); isStatic compares only the static bit (engine rule)."""
@@ -591,18 +649,149 @@ def acc_ok(flags, acc, is_static):
     if acc is None: return True
     return (flags & 0x1ffff & ~0x20000) == acc or (flags & 0xffff) == (acc & 0xffff)
 
-def validate(ix, fp, consts):
+_INSTR_TYPE = re.compile(r"(\w+)\.instructionMatches\[(\d+)\]\.instruction\.getReference<TypeReference>\(\)!!\.type", re.S)
+_INSTR_MREF = re.compile(r"(\w+)\.instructionMatches\[(\d+)\]\.methodReference\.((?:parameterTypes\[\d+\]|returnType|definingClass))", re.S)
+
+class Resolver:
+    """Resolves fingerprint value chains used in `{ expr }` lambdas and classFingerprint.
+    A fingerprint match is computed once and cached; chains like
+    `PositionInParentFingerprint.originalMethod.parameterTypes[0]` read from the match record."""
+    def __init__(self, ix, files, consts):
+        self.ix = ix; self.consts = consts
+        self.getters, self.assigns = kprops(files)
+        self.fps = {}
+        for p in sorted(set(files)):
+            for fp in kfps(p, consts):
+                self.fps.setdefault(fp["name"], {**fp, "_file": p})
+        self._cache = {}      # fp name -> match record (from validate)
+        self._in_progress = set()
+
+    # -- getter resolving ------------------------------------------------------
+    def property(self, name, _depth=0):
+        if name in self.consts: return kstr(self.consts[name], self.consts)
+        if name in self.getters: return self.eval_expr(self.getters[name], _depth + 1)
+        if name in self.assigns: return self.eval_expr(self.assigns[name], _depth + 1)
+        return None
+
+    def eval_expr(self, e, _depth=1):
+        """Evaluate a Kotlin value expression (possibly a { lambda } or listOf) to
+        a string | list[str] | None."""
+        if _depth > 8: return None
+        e = (e or "").strip()
+        if e.startswith("{") and e.endswith("}"): e = e[1:-1].strip()
+        if re.fullmatch(r"[\w]+", e):
+            return self.property(e, _depth)
+        if e.startswith("listOf(") and e.endswith(")"):
+            inner = e[7:-1]
+            out = []
+            for part in split_top(inner):
+                v = self.eval_expr(part, _depth + 1)
+                if v is None: return None
+                out.append(v)
+            return out
+        e = re.sub(r"\.toString\(\)$", "", e).strip()
+        # string literal / raw / concat / plain const
+        s = kstr(e, self.consts)
+        if s is not None: return s
+        # substitution: WORD.rest where WORD is a const/getter/assign (e.g. a local val holding
+        # a methodReference), re-evaluate with WORD replaced by its expression
+        m = re.match(r"(\w+)([.\[])", e)
+        if m and m.group(1) in self.consts or (m.group(1) in set(self.getters) | set(self.assigns)):
+            key = m.group(1)
+            sub = (self.consts[key] if key in self.consts
+                   else self.getters.get(key) or self.assigns.get(key))
+            if sub is not None:
+                return self.eval_expr(sub + e[m.span(1)[1]:], _depth + 1)
+        m = re.match(r"(\w+)\.originalMethod\.(\w+)(?:\[(\d+)\])?", e)
+        if m:
+            rec = self.match(m.group(1))
+            if not rec: return None
+            return self._from_method(rec, m.group(2), int(m.group(3)) if m.group(3) else 0)
+        m = _INSTR_TYPE.match(e)
+        if m:
+            rec = self.match(m.group(1))
+            if not rec: return None
+            ins = self._filtered_ins(rec, int(m.group(2)))
+            return ins[3] if ins and ins[2] == 't' else None   # kind 't' -> type ref text
+        m = _INSTR_MREF.match(e)
+        if m:
+            rec = self.match(m.group(1))
+            if not rec: return None
+            ins = self._filtered_ins(rec, int(m.group(2)))
+            if not ins or ins[2] != 'm': return None
+            field = m.group(3)
+            cls, rest = ins[3].split("->", 1); nm = rest[:rest.index("(")]; sig = rest[len(nm):]
+            if field == "definingClass": return cls
+            if field == "returnType": return sig[sig.index(")") + 1:]
+            mm = re.match(r"parameterTypes\[(\d+)\]", field)
+            if mm:
+                p = split_params(sig)
+                i = int(mm.group(1))
+                return p[i] if i < len(p) else None
+            return None
+        return None
+
+    def _from_method(self, rec, field, i=0):
+        if rec is None or not rec.get("method"): return None
+        cls, name, sig = rec["method"]
+        if field == "returnType": return sig[sig.index(")") + 1:]
+        if field == "definingClass": return cls
+        if field == "name": return name
+        if field == "parameterTypes":
+            p = split_params(sig)
+            return p[i] if i < len(p) else None
+        return None
+
+    def _filtered_ins(self, rec, filter_idx):
+        idxs = rec.get("filter_idxs")
+        if not idxs or filter_idx >= len(idxs) or idxs[filter_idx] is None: return None
+        ins = rec.get("ins")
+        return ins[idxs[filter_idx]] if ins else None
+
+    # -- match caching --------------------------------------------------------
+    def match(self, name):
+        if name in self._cache: return self._cache[name]
+        if name in self._in_progress: return None
+        fp = self.fps.get(name)
+        if not fp: return None
+        self._in_progress.add(name)
+        try:
+            rec = validate(self.ix, fp, self)
+        finally:
+            self._in_progress.discard(name)
+        self._cache[name] = rec
+        return rec
+
+    def class_for(self, name):
+        """Class(es) a classFingerprint matched: the set of defining classes of its matches."""
+        rec = self.match(name)
+        if not rec: return None
+        # matches rows are (dex, cls, name, sig, acc); method is (cls, name, sig)
+        cs = [m[1] for m in rec.get("matches", [])] or ([rec["method"][0]] if rec.get("method") else [])
+        return sorted(set(cs)) or None
+
+def validate(ix, fp, res=None):
     nm = fp["named"]; pos = fp["pos"]; notes = []
+    consts = res.consts if res else {}
+    ev = (lambda e: res.eval_expr(e)) if res else (lambda e: kstr(e, consts))
     # positional parameters are not used in the repo's style; named only
     def g(k):
         v = nm.get(k)
-        return kstr(v, consts) if v is not None else None
-    dc, name, rt = g("definingClass"), g("name"), g("returnType")
+        return ev(v) if v is not None else None
+    dc, name = g("definingClass"), g("name")
+    rt = g("returnType")
+    if isinstance(rt, list): rt = None; notes.append("returnType-list")
     params = None
     if "parameters" in nm:
-        l = klist(nm["parameters"])
-        params = [kstr(x, consts) for x in l] if l is not None else None
-        if params is not None and None in params: params = None; notes.append("params-unresolved")
+        l = ev(nm["parameters"])
+        if l is None and (res or '"' in nm["parameters"]):
+            inner = nm["parameters"].strip()
+            if inner.startswith("{") and inner.endswith("}"): inner = inner[1:-1].strip()
+            l = klist(inner) and [ev(x) for x in klist(inner) or []]
+        if isinstance(l, list):
+            if any(x is None or isinstance(x, list) for x in l): params = None; notes.append("params-unresolved")
+            else: params = [str(x) for x in l]
+        elif l is not None: notes.append("params-not-list")
     acc = None; is_static = None
     if "isStatic" in nm:
         mm = re.match(r"\s*(true|false)\b", nm["isStatic"])
@@ -613,19 +802,26 @@ def validate(ix, fp, consts):
     fl = []
     if "filters" in nm:
         for ft in klist(nm["filters"]) or []:
-            fl.append(build_filter(ft, consts))
+            fl.append(build_filter(ft, None, ev))
     strs = []
     if "strings" in nm:
         for x in klist(nm["strings"]) or []:
-            s = kstr(x, consts)
+            s = ev(x)
             if s is None: notes.append("string-unresolved")
-            else: strs.append(s)
+            else: strs.append(str(s))
     if "custom" in nm: notes.append("custom{} not evaluated")
     unk = [f for f in fl if f["kind"] == "unk"]
     if unk: notes.append("unmodelled filters skipped: " + "; ".join(f["desc"][:40] for f in unk[:2]))
     if any(f.get("approx") for f in fl): notes.append("approx location")
     fl = [f for f in fl if f["kind"] != "unk"]
     where, args = [], []
+    cf_cls = None
+    if "classFingerprint" in nm and res:
+        cf = nm["classFingerprint"].strip()
+        cf_cls = res.class_for(cf)
+        dc = None
+        if cf_cls: where.append("cls in (%s)" % ",".join("?" * len(cf_cls))); args.extend(cf_cls)
+        else: notes.append("classFingerprint %s unresolved" % cf)
     if dc is not None:
         t = tdecl(dc)
         where.append({"eq": "cls=?", "sw": "cls like ? escape '\\'", "ew": "cls like ? escape '\\'", "ct": "instr(cls,?)>0"}[t])
@@ -638,7 +834,7 @@ def validate(ix, fp, consts):
     if params is not None: where.append("np=?"); args.append(len(params))
     # narrow by exact string xrefs (most selective), else by exact call/field text
     narrow = None
-    for s in strs + [f["s"] for f in fl if f["kind"] == "string" and f["cmp"] == "EQUALS"]:
+    for s in strs + [str(f["s"]) for f in fl if f["kind"] == "string" and f["cmp"] == "EQUALS"]:
         narrow = ("select x.mid from x join ref r using(rid) where r.kind='s' and r.text=?", s); break
     if not narrow:
         for f in fl:
@@ -649,22 +845,26 @@ def validate(ix, fp, consts):
         where.append("mid in (%s)" % narrow[0]); args.extend(narrow[1] if isinstance(narrow[1], tuple) else (narrow[1],))
     sql = "select * from meth where off>0" + "".join(" and " + w for w in where) + " limit 1501"
     cands = ix.q(sql, *args)
-    if len(cands) > 1500: return "TOO_BROAD", "%d+ candidates after narrowing; add class/name/string for a verdict" % 1500, notes
+    if len(cands) > 1500: return dict(status="TOO_BROAD", message="%d+ candidates after narrowing; add class/name/string for a verdict" % 1500, notes=notes)
     if params is not None: cands = [c for c in cands if len(split_params(c[4])) == len(params) and all(tmatch(a, b) for a, b in zip(split_params(c[4]), params))]
     if acc is not None or is_static is not None: cands = [c for c in cands if acc_ok(c[7], acc, is_static)]
-    if not cands: return "NONE", "no method with that class/name/return/params/access", notes
+    if not cands: return dict(status="NONE", message="no method with that class/name/return/params/access", notes=notes)
     ok = []; best = (-1, None)
     for c in cands[:1500]:
         ins = ix.dex(c[1]).decode(c[8])
         sset = {t for _, op, k, t, _ in ins if k == 's'}
         if any(s not in sset for s in strs): continue
-        m, depth = run_filters(fl, ins, c[2]) if fl else (True, 0)
-        if m: ok.append(c)
+        m, depth, idxs = run_filters(fl, ins, c[2], want_idx=True) if fl else (True, 0, [])
+        if m: ok.append((c, ins, idxs))
         elif depth > best[0]: best = (depth, c, fl[depth]["desc"] if depth < len(fl) else "")
-    if len(ok) == 1: return "OK", fmt_m(ok[0]), notes
-    if len(ok) > 1: return "AMBIG", "%d matches e.g. %s" % (len(ok), fmt_m(ok[0])), notes
-    if best[1]: return "NONE", "closest %s stuck at filter #%d: %s" % (fmt_m(best[1]), best[0] + 1, best[2]), notes
-    return "NONE", "%d candidates, none has all strings" % len(cands), notes
+    if len(ok) == 1:
+        c, ins, idxs = ok[0]
+        return dict(status="OK", message=fmt_m(c), notes=notes, method=(c[2], c[3], c[4]),
+                    ins=ins, filter_idxs=idxs, matches=[(c[1], c[2], c[3], c[4], c[7])])
+    if len(ok) > 1: return dict(status="AMBIG", message="%d matches e.g. %s" % (len(ok), fmt_m(ok[0][0])), notes=notes,
+                                matches=[(c[1], c[2], c[3], c[4], c[7]) for c, _, _ in ok])
+    if best[1]: return dict(status="NONE", message="closest %s stuck at filter #%d: %s" % (fmt_m(best[1]), best[0] + 1, best[2]), notes=notes)
+    return dict(status="NONE", message="%d candidates, none has all strings" % len(cands), notes=notes)
 
 def cmd_fp(ix, a):
     files = []
@@ -672,11 +872,20 @@ def cmd_fp(ix, a):
         for dp, _, fs in os.walk(a.text): files += [os.path.join(dp, f) for f in fs if f.endswith(".kt")]
     else: files = [a.text]
     root = a.consts or (a.text if os.path.isdir(a.text) else os.path.dirname(os.path.abspath(a.text)))
-    consts = kconsts(root); cnt = {}; shown = 0
+    # All .kt under the consts root, so cross-file fingerprint getters resolve.
+    root_files = []
+    for dp, _, fs in os.walk(root):
+        for f in fs:
+            if f.endswith(".kt"): root_files.append(os.path.join(dp, f))
+    consts = kconsts(root)
+    res = Resolver(ix, root_files or files, consts)
+    cnt = {}; shown = 0
     for p in sorted(files):
         for fp in kfps(p, consts):
             if a.k and not re.search(a.k, fp["name"]): continue
-            st, msg, notes = validate(ix, fp, consts)
+            rec = res.match(fp["name"])
+            if rec is None: st, msg, notes = "SKIP", "no match record", []
+            else: st, msg, notes = rec["status"], rec["message"], rec.get("notes", [])
             if notes and st == "OK": st = "PARTIAL"
             cnt[st] = cnt.get(st, 0) + 1
             if st != "OK" or a.v:

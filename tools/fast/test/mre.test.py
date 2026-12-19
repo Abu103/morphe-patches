@@ -57,4 +57,36 @@ check("sw is prefixes", rows(mre.like(dc)[1:]) == 1)
 check("ew is suffix",   rows(mre.like(dc)[:-1]) == 1)
 check("sw/ew are distinct", mre.like(dc)[1:] != mre.like(dc)[:-1])
 check("tdecl/tmatch sw", mre.tmatch(dc + "X;", dc) and mre.tdecl(dc) == "sw")
+
+# lambda values, $$ raw strings and getter chains
+check("raw $$ keeps $ literal",            mre.kstr('$$"LBlurKt$blur$1;"', {}) == "LBlurKt$blur$1;")
+check("raw $$ interp via const",           mre.kstr(r'$$"a$${P}b"', {"P": '"x"'}) == "axb")
+check("lambda literal",                    mre.kstr('{ "Lfoo/Bar;" }', {}) is None)
+check("const via lambda property lookup",  mre.kstr("modifierType", {"modifierType": '"LX;"'}) == "LX;")
+
+fr = mre.Resolver(None, [], {})
+blur_ins = [(0, 0x1f, 't', "Lgr/Scope;", None), (1, 0x6e, 'm', "Lblur/Eff;-><init>(FFI)V", None)]
+fr.matches = {"PositionInParentFingerprint": {"method": ("Lcoord/If;", "p", "(Lfoo/A;)J"), "matches": [], "ins": [], "filter_idxs": []},
+              "BlurLayerBlockFingerprint": {"method": ("Lblur/Kt$1;", "invoke", "(Lx;)V"), "matches": [], "ins": blur_ins, "filter_idxs": [0, 1]}}
+fr.match = lambda name: fr.matches.get(name)
+fr.getters = {"layoutCoordinatesType": "PositionInParentFingerprint.originalMethod.parameterTypes[0].toString()",
+              "blurEffectType": "BlurLayerBlockFingerprint.instructionMatches[1].methodReference.definingClass"}
+fr.consts = {}; fr.assigns = {}
+check("getter originalMethod param",         fr.eval_expr("{ layoutCoordinatesType }") == "Lfoo/A;")
+check("getter instruction methodReference",  fr.eval_expr("{ blurEffectType }") == "Lblur/Eff;")
+check("getter instruction type ref",         fr.eval_expr("BlurLayerBlockFingerprint.instructionMatches[0].instruction.getReference<TypeReference>()!!.type") == "Lgr/Scope;")
+check("listOf lambda params",                fr.eval_expr('{ listOf("L", "Z") }') == ["L", "Z"])
+# classFingerprint reads the defining class of a resolved fingerprint's match
+cfr = mre.Resolver(None, [], {})
+cfr.matches = {"WrapContentHeightFingerprint": {"method": ("Lyqi0;", "y", "(Lx;)Lq7z;"), "matches": [(0, "Lyqi0;", "y", "(Lx;)Lq7z;", 9)], "ins": [], "filter_idxs": []}}
+cfr.match = lambda name: cfr.matches.get(name)
+check("classFingerprint class_for", cfr.class_for("WrapContentHeightFingerprint") == ["Lyqi0;"])
+# local val substitution chain (modifierType <- drawWithContentMethod <- BottomNavBarFingerprint)
+ch = mre.Resolver(None, [], {})
+ch.assigns = {"drawWithContentMethod": "BottomNavBarFingerprint.instructionMatches[0].methodReference",
+              "modifierType": "drawWithContentMethod.parameterTypes[0].toString()"}
+ch.getters = {}; ch.consts = {}
+ch.matches = {"BottomNavBarFingerprint": {"method": ("Lnav/A;", "a", "(Lmod/If;)V"), "matches": [], "ins": [(0, 0x6e, 'm', "Lcnt/Mod;->drawWithContent(Lq7z;Lkotlin/jvm/functions/Function1;)Lq7z;", None)], "filter_idxs": [0]}}
+ch.match = lambda name: ch.matches.get(name)
+check("two-hop chain via local val", ch.property("modifierType") == "Lq7z;")
 sys.exit(1 if fails else 0)

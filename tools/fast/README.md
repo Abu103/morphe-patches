@@ -29,4 +29,10 @@ Worker brief: goal in one sentence, inputs (paths), allowed commands, stop rule,
 Delete: full-mode jadx/smali trees, per-issue rule files, retry-with-narration loops, manual `gh run list` polling, apktool for the manifest. Merge: read-pack + EpDump refs into `mre.py`. Stop: re-downloading stock APKs per issue (index is cached by sha256).
 
 ## Not modelled / verified only offline
-`mre.py fp` skips `custom{}`, `resourceLiteral`, `anyInstruction` (PARTIAL), treats exotic locations as Anywhere (flagged `approx`). Decoder was cross-checked against androguard on a real 3-dex APK; real YouTube/Reddit APKs were not available in the sandbox. `apk.py sign`, `proof.py` against a real phone, and `mp-ci.sh` against real GitHub were not run (no device, no gh auth).
+`mre.py fp` handles `$$"raw"` strings, `{ lambda }` values (definingClass/returnType/parameters), getter
+properties (`val X get() = EXPR`), lateinit/local-val value chains across files, `classFingerprint = X`
+computed from the referenced fingerprint's own match, plus `definingClass = "this"`. Still skipped:
+`custom{}`, `resourceLiteral`, `anyInstruction` (PARTIAL), and exotic locations (flagged `approx`).
+NONE/AMBIG are not proof a patch is broken: `NewBlurEffectFingerprint` is NONE because it targets the
+extension class the patch itself adds, which is not in the stock APK. `apk.py sign`, `proof.py` against
+a real phone, and live GitHub were not run (no device, no gh auth).
