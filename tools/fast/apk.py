@@ -233,7 +233,8 @@ def main():
                             "-keysize", "2048", "-validity", "10000", "-dname", "CN=Debug,O=Debug,C=US"], check=True, capture_output=True)
         cmd = [shutil.which("apksigner")] if shutil.which("apksigner") else (["java", "-jar", os.environ["APKSIGNER_JAR"]] if os.environ.get("APKSIGNER_JAR") else None)
         if not cmd: sys.exit("MISSING: apksigner (put build-tools on PATH or set APKSIGNER_JAR)")
-        subprocess.run(cmd + ["sign", "--ks", ks, "--ks-pass", "pass:android", "--ks-key-alias", "debug", "--key-pass", "pass:android", "--out", a.b, a.a], check=True)
+        r = subprocess.run(cmd + ["sign", "--ks", ks, "--ks-pass", "pass:android", "--ks-key-alias", "debug", "--key-pass", "pass:android", "--out", a.b, a.a], capture_output=True, text=True)
+        if r.returncode: sys.exit("SIGN FAILED (apksigner exit %d): %s" % (r.returncode, (r.stderr or r.stdout).strip().splitlines()[0] if (r.stderr or r.stdout).strip() else "no output"))
         print("signed", a.b)
 
 if __name__ == "__main__": main()
