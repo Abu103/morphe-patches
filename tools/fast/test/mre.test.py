@@ -127,4 +127,12 @@ arsc = struct.pack("<HHII", 2, 12, 12 + len(pkg), 1) + pkg
 rt = mre.ResTable(arsc)
 check("ARSC synthetic lookup", rt.id("string", "app_name") == 0x7f010000)
 check("ARSC synthetic missing", rt.id("string", "nope") is None)
+
+# resources.arsc reader vs ids produced by real aapt (R.java) for the same table
+fx = os.path.join(here, "fixtures", "aapt-rt.arsc")
+rt2 = mre.ResTable(open(fx, "rb").read())
+for typ, ent, want in [("string", "app_name", 0x7f040000), ("string", "alpha", 0x7f040001), ("string", "zeta", 0x7f040002),
+                       ("dimen", "pad", 0x7f030000), ("dimen", "gap", 0x7f030001), ("layout", "main", 0x7f020000)]:
+    check("arsc id %s/%s matches aapt" % (typ, ent), rt2.id(typ, ent) == want)
+check("arsc unknown entry is None", rt2.id("string", "nope") is None and rt2.id("color", "alpha") is None)
 sys.exit(1 if fails else 0)
