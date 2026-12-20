@@ -11,7 +11,7 @@
 
 APK arg defaults to $MRE_APK. Cache dir: $MRE_CACHE or ~/.cache/mre. Output is always bounded (-n).
 Fingerprint validation mirrors morphe-patcher defaults (type-decl compare, filters in order,
-MatchAfterAnywhere/Immediately/Within). Not modelled: custom{}, resourceLiteral, anyInstruction
+MatchAfterAnywhere/Immediately/Within). custom{} is evaluated three-valued (simple single-expression lambdas only)
 (reported PARTIAL), exotic locations (treated as Anywhere, reported approx).
 """
 import sys, os, re, struct, hashlib, sqlite3, zipfile, mmap, argparse, json, time
@@ -562,6 +562,92 @@ def tdecl(decl):
         return "eq" if len(el) == 1 and el in PRIM else "sw"
     return "ct"
 
+def _split_op(e, op):
+    """split e at top-level (outside parens/brackets/braces/strings) occurrences of op"""
+    out, d, i, last, q = [], 0, 0, 0, None
+    while i < len(e):
+        ch = e[i]
+        if q:
+            if ch == "\\": i += 1
+            elif ch == q: q = None
+        elif ch in "\"'": q = ch
+        elif ch in "([{": d += 1
+        elif ch in ")]}": d -= 1
+        elif d == 0 and e.startswith(op, i):
+            out.append(e[last:i]); i += len(op); last = i; continue
+        i += 1
+    out.append(e[last:]); return out
+
+def custom_pred(text, ev):
+    """Compile a simple `{ method, classDef -> expr }` fingerprint lambda into a three-valued
+    predicate pred(meth_row, cls_row) -> True / False / None (None = cannot tell).
+    Only definite False may drop a candidate, so narrowing stays sound. Returns None when
+    the lambda is not a single expression."""
+    m = re.match(r"\{\s*(\w+)\s*,\s*(\w+)\s*->(.*)\}\s*$", text.strip(), re.S)
+    if not m: return None
+    ma, ca, body = m.group(1), m.group(2), m.group(3).strip()
+    if re.search(r"\b(return|val|var|for|while)\b", body): return None
+    body = re.sub(r"\s+", " ", body)
+    E = lambda x: ev(x.strip())
+    def cmp(op, a, b):
+        if a is None or b is None: return None
+        return (a == b) if op == "==" else (a != b)
+    def atom(a, row, crow):
+        a = a.strip()
+        if a.startswith("(") and a.endswith(")"):
+            d, wrapped = 0, True
+            for i, ch in enumerate(a):
+                d += (ch == "(") - (ch == ")")
+                if d == 0 and i < len(a) - 1: wrapped = False; break
+            if wrapped: return expr(a[1:-1].strip(), row, crow)
+        if a.startswith("!") and not a.startswith("!="):
+            r = atom(a[1:], row, crow); return None if r is None else (not r)
+        for op in ("&&", "||"):
+            if len(_split_op(a, op)) > 1: return expr(a, row, crow)
+        mm = re.match(r"%s\.type\s*\.\s*(startsWith|endsWith)\((.+)\)$" % ca, a)
+        if mm:
+            v = E(mm.group(2))
+            if not isinstance(v, str): return None
+            return row_cls(row).startswith(v) if mm.group(1) == "startsWith" else row_cls(row).endswith(v)
+        mm = re.match(r"%s\.type\s*(==|!=)\s*(.+)$" % ca, a)
+        if mm: v = E(mm.group(2)); return cmp(mm.group(1), row_cls(row), v) if isinstance(v, str) else None
+        mm = re.match(r"%s\.returnType\s*(==|!=)\s*(.+)$" % ma, a)
+        if mm: v = E(mm.group(2)); return cmp(mm.group(1), row[5], v) if isinstance(v, str) else None
+        mm = re.match(r"%s\.name\s*(==|!=)\s*(.+)$" % ma, a)
+        if mm: v = E(mm.group(2)); return cmp(mm.group(1), row[3], v) if isinstance(v, str) else None
+        mm = re.match(r"%s\.parameterTypes\s*\.\s*(first|firstOrNull)\(\)(?:\.toString\(\))?\s*(==|!=)\s*(.+)$" % ma, a)
+        if mm:
+            ps = split_params(row[4]); v = E(mm.group(3))
+            if not isinstance(v, str): return None
+            if not ps: return None if mm.group(1) == "first" else (mm.group(2) == "!=")
+            return cmp(mm.group(2), ps[0], v)
+        mm = re.match(r"%s\.parameters\.size\s*(>=|<=|==|!=|>|<)\s*(\d+)$" % ma, a)
+        if mm:
+            n, k = len(split_params(row[4])), int(mm.group(2))
+            return {">=": n >= k, "<=": n <= k, "==": n == k, "!=": n != k, ">": n > k, "<": n < k}[mm.group(1)]
+        mm = re.match(r"AccessFlags\.(\w+)\.isSet\((\w+)\.accessFlags\)$", a)
+        if mm and mm.group(1) in ACC:
+            if mm.group(2) == ma: return bool(row[7] & ACC[mm.group(1)])
+            if mm.group(2) == ca:
+                ci = crow(row); return None if ci is None else bool(ci[0] & ACC[mm.group(1)])
+        mm = re.match(r"%s\.superclass\s*(==|!=)\s*(.+)$" % ca, a)
+        if mm:
+            ci = crow(row); v = E(mm.group(2))
+            return None if ci is None or not isinstance(v, str) else cmp(mm.group(1), ci[1], v)
+        return None
+    def row_cls(row): return row[2]
+    def expr(e, row, crow):
+        ors = _split_op(e, "||")
+        if len(ors) > 1:
+            rs = [expr(x, row, crow) for x in ors]
+            return True if True in rs else (None if None in rs else False)
+        ands = _split_op(e, "&&")
+        if len(ands) > 1:
+            rs = [expr(x, row, crow) for x in ands]
+            return False if False in rs else (None if None in rs else True)
+        return atom(e, row, crow)
+    return lambda row, crow=lambda r: None: expr(body, row, crow)
+
 def tmatch(target, decl):
     t = tdecl(decl)
     return {"eq": target == decl, "sw": target.startswith(decl), "ew": target.endswith(decl), "ct": decl in target}[t]
@@ -900,7 +986,8 @@ def validate(ix, fp, res=None):
             s = ev(x)
             if s is None: notes.append("string-unresolved")
             else: strs.append(str(s))
-    if "custom" in nm: notes.append("custom{} not evaluated")
+    cpred = custom_pred(nm["custom"], ev) if "custom" in nm else None
+    if "custom" in nm and cpred is None: notes.append("custom{} not evaluated")
     unk = [f for f in fl if f["kind"] == "unk"]
     if unk: notes.append("unmodelled filters skipped: " + "; ".join(f["desc"][:40] for f in unk[:2]))
     if any(f.get("approx") for f in fl): notes.append("approx location")
@@ -939,6 +1026,19 @@ def validate(ix, fp, res=None):
     if len(cands) > 1500: return dict(status="TOO_BROAD", message="%d+ candidates after narrowing; add class/name/string for a verdict" % 1500, notes=notes)
     if params is not None: cands = [c for c in cands if len(split_params(c[4])) == len(params) and all(tmatch(a, b) for a, b in zip(split_params(c[4]), params))]
     if acc is not None or is_static is not None: cands = [c for c in cands if acc_ok(c[7], acc, is_static)]
+    if cpred:
+        _ci = {}
+        def crow(r):
+            if r[2] not in _ci:
+                q = ix.q("select acc,super from cls where type=? limit 1", r[2]); _ci[r[2]] = q[0] if q else None
+            return _ci[r[2]]
+        keep, undecided = [], False
+        for c in cands:
+            v = cpred(c, crow)
+            if v is None: undecided = True
+            if v is not False: keep.append(c)
+        cands = keep
+        if undecided: notes.append("custom{} partly evaluated")
     if not cands: return dict(status="NONE", message="no method with that class/name/return/params/access", notes=notes)
     ok = []; best = (-1, None)
     for c in cands[:1500]:
