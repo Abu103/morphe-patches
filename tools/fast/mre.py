@@ -973,7 +973,7 @@ class Resolver:
             fp = self.by_file.get((self.here, name))
             if fp: return fp
             same = [(f, fp) for (f, n), fp in self.by_file.items() if n == name]
-            imp = re.search(r"^import\s+([\w.]+)\%s\s*$" % name, open(self.here, encoding="utf-8", errors="replace").read(), re.M)
+            imp = re.search(r"^import\s+([\w.]+)\.%s\s*$" % name, open(self.here, encoding="utf-8", errors="replace").read(), re.M)
             for want in ([imp.group(1).replace(".", os.sep)] if imp else []) + [os.path.dirname(self.here)]:
                 for f, fp in same:
                     if os.path.dirname(f).endswith(want): return fp
