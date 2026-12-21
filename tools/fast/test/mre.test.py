@@ -162,4 +162,55 @@ check("custom: parens and mixed ops",     T('{ method, _ -> (method.name == "x" 
 check("custom: && inside string ignored", T('{ method, _ -> method.name == "a&&b" }') is False)
 check("custom: multi statement rejected", cp('{ method, _ ->\n val x = 1\n method.name == "run" }') is None)
 check("custom: not a 2-arg lambda rejected", cp('{ it.name == "run" }') is None)
+# const scope: the same private const name in several patch files must not bleed across files
+d = tempfile.mkdtemp()
+for fn, v in (("a.kt", "La;"), ("b.kt", "Lb;")):
+    open(os.path.join(d, fn), "w").write('private const val EXT = "%s"\nprivate const val SAME = "Ls;"\nval F%s = Fingerprint(definingClass = EXT)\n' % (v, fn[0]))
+G = mre.kconsts(d)
+check("const: conflicting values are not global", "EXT" not in G)
+check("const: agreeing values stay global",        mre.kstr("SAME", G) == "Ls;")
+sc = mre.Resolver(None, [os.path.join(d, "a.kt"), os.path.join(d, "b.kt")], G)
+seen = {}
+mre._validate = lambda ix, fp, res=None: seen.__setitem__(fp["name"], res.eval_expr("EXT"))
+for n in ("Fa", "Fb"): mre.validate(None, sc.fps[n], sc)
+check("const: each fingerprint sees its own file", seen == {"Fa": "La;", "Fb": "Lb;"})
+check("const: scope restored after validate",      sc.consts == G)
+# same package: an internal const in a sibling file is visible, a sibling's private one is not
+os.mkdir(os.path.join(d, "pkg")); os.mkdir(os.path.join(d, "other"))
+for fn, txt in (("pkg/Patch.kt", 'internal const val EXT =\n    "Lpkg;"\nprivate const val HID = "Lhid;"\n'),
+                ("pkg/Fingerprints.kt", 'val Fp = Fingerprint(definingClass = EXT)\n'),
+                ("other/Patch.kt", 'internal const val EXT = "Lother;"\nprivate const val HID = "Lhid2;"\n')):
+    open(os.path.join(d, fn), "w").write(txt)
+pk = mre.Resolver(None, [os.path.join(d, "pkg", "Fingerprints.kt")], mre.kconsts(d))
+got = []
+mre._validate = lambda ix, fp, res=None: got.extend([res.eval_expr("EXT"), res.eval_expr("HID")])
+mre.validate(None, pk.fps["Fp"], pk)
+check("const: internal sibling resolves, private sibling does not", got == ["Lpkg;", None])
+# custom{}: parametersMatch, params size/index, class type as a value
+L = '{ method, _ -> parametersMatch(method.parameters, %s) }'
+check("custom: parametersMatch true",   T(L % 'listOf("I", "Ljava/lang/", "Z")') is True)
+check("custom: parametersMatch trailing comma", T(L % 'listOf("I", "L", "Z",)') is True)
+check("custom: parametersMatch count differs",  T(L % 'listOf("I", "Z")') is False)
+check("custom: parametersMatch type differs",   T(L % 'listOf("I", "I", "Z")') is False)
+check("custom: parametersMatch unresolved item", T(L % 'listOf("I", someType, "Z")') is None)
+check("custom: unresolved item but count differs", T(L % 'listOf(someType)') is False)
+check("custom: parametersMatch spread is unknown", T(L % 'listOf(*HEAD, "Z")') is None)
+check("custom: parameterTypes.size",    T('{ method, _ -> method.parameterTypes.size == 3 }') is True)
+check("custom: parameterTypes[i]",      T('{ method, _ -> method.parameterTypes[1].toString() == "Ljava/lang/String;" }') is True)
+check("custom: index out of range unknown", T('{ method, _ -> method.parameterTypes[7] == "I" }') is None)
+check("custom: returnType == class type", T('{ method, c -> method.returnType == c.type }') is False)
+check("custom: param == class type",    T('{ method, c -> method.parameterTypes[0].toString() != c.type }') is True)
+# same fingerprint name in two packages: each is validated itself, references resolve to the visible one
+d = tempfile.mkdtemp()
+for pk in ("p1", "p2"):
+    os.mkdir(os.path.join(d, pk))
+    open(os.path.join(d, pk, "Fingerprints.kt"), "w").write('val Dup = Fingerprint(name = "%s")\nval Ref%s = Fingerprint(classFingerprint = Dup)\n' % (pk, pk))
+fl = [os.path.join(d, pk, "Fingerprints.kt") for pk in ("p1", "p2")]
+nr = mre.Resolver(None, fl, {})
+def fake(ix, fp, res=None):
+    if fp["name"] == "Dup": return fp["named"]["name"].strip('"')
+    return res.match("Dup")
+mre._validate = fake
+got = [nr.match_fp(fp) for f in fl for fp in mre.kfps(f, {})]
+check("dup names: own result and same-package reference", got == ["p1", "p1", "p2", "p2"])
 sys.exit(1 if fails else 0)

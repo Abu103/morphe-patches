@@ -442,15 +442,40 @@ def split_top(s):
     if "".join(cur).strip(): out.append("".join(cur).strip())
     return out
 
+
+_CONST = re.compile(r'(?:const\s+)?val\s+(\w+)\s*(?::\s*String)?\s*=\s*((?:"(?:[^"\
+]|\.)*"\s*\+?\s*|\$\$"(?:[^"\
+]|\.)*"\s*\+?\s*)+)')
+
+def file_consts(path, shared=False):
+    """string consts declared in one .kt file; shared=True leaves out private ones"""
+    src = strip_comments(open(path, encoding="utf-8", errors="replace").read())
+    out = {}
+    for m in _CONST.finditer(src):
+        if shared:
+            nl = chr(10)
+            line_start = src.rfind(nl, 0, m.start()) + 1
+            if any(w == "private" for w in src[line_start:m.start()].split()): continue
+        out[m.group(1)] = m.group(2).strip()
+    return out
+def scope_consts(path, global_consts):
+    """Kotlin lookup order for a file: its own consts, then the same package (directory), then global"""
+    d, pkg = os.path.dirname(os.path.abspath(path)), {}
+    for f in sorted(os.listdir(d)):
+        if f.endswith(".kt"): pkg.update(file_consts(os.path.join(d, f), shared=True))
+    return {**global_consts, **pkg, **file_consts(path)}
+
 def kconsts(root):
-    consts = {}
+    """consts visible from any file: only names whose
+    declarations all agree. A name with
+    different private values per file (EXTENSION_CLASS) is resolved by file
+    in validate()."""
+    seen = {}
     for dp, _, fs in os.walk(root):
         for f in fs:
             if f.endswith(".kt"):
-                src = strip_comments(open(os.path.join(dp, f), encoding="utf-8", errors="replace").read())
-                for m in re.finditer(r'(?:const\s+)?val\s+(\w+)\s*(?::\s*String)?\s*=\s*((?:"(?:[^"\\\n]|\\.)*"\s*\+?\s*|\$\$"(?:[^"\\\n]|\\.)*"\s*\+?\s*)+)', src):
-                    consts[m.group(1)] = m.group(2)
-    return consts
+                for k, v in file_consts(os.path.join(dp, f)).items(): seen.setdefault(k, set()).add(v)
+    return {k: v.pop() for k, v in seen.items() if len(v) == 1}
 
 def kprops(files):
     """Collect single-expression values from .kt files: getter (val X get() = EXPR) and
@@ -589,6 +614,7 @@ def custom_pred(text, ev):
     if re.search(r"\b(return|val|var|for|while)\b", body): return None
     body = re.sub(r"\s+", " ", body)
     E = lambda x: ev(x.strip())
+    V = lambda x, row: row[2] if x.strip() == ca + ".type" else E(x)   # value side of a comparison
     def cmp(op, a, b):
         if a is None or b is None: return None
         return (a == b) if op == "==" else (a != b)
@@ -612,7 +638,7 @@ def custom_pred(text, ev):
         mm = re.match(r"%s\.type\s*(==|!=)\s*(.+)$" % ca, a)
         if mm: v = E(mm.group(2)); return cmp(mm.group(1), row_cls(row), v) if isinstance(v, str) else None
         mm = re.match(r"%s\.returnType\s*(==|!=)\s*(.+)$" % ma, a)
-        if mm: v = E(mm.group(2)); return cmp(mm.group(1), row[5], v) if isinstance(v, str) else None
+        if mm: v = V(mm.group(2), row); return cmp(mm.group(1), row[5], v) if isinstance(v, str) else None
         mm = re.match(r"%s\.name\s*(==|!=)\s*(.+)$" % ma, a)
         if mm: v = E(mm.group(2)); return cmp(mm.group(1), row[3], v) if isinstance(v, str) else None
         mm = re.match(r"%s\.parameterTypes\s*\.\s*(first|firstOrNull)\(\)(?:\.toString\(\))?\s*(==|!=)\s*(.+)$" % ma, a)
@@ -621,7 +647,20 @@ def custom_pred(text, ev):
             if not isinstance(v, str): return None
             if not ps: return None if mm.group(1) == "first" else (mm.group(2) == "!=")
             return cmp(mm.group(2), ps[0], v)
-        mm = re.match(r"%s\.parameters\.size\s*(>=|<=|==|!=|>|<)\s*(\d+)$" % ma, a)
+        mm = re.match(r"%s\.parameterTypes\s*\[\s*(\d+)\s*\](?:\.toString\(\))?\s*(==|!=)\s*(.+)$" % ma, a)
+        if mm:
+            ps = split_params(row[4]); i = int(mm.group(1)); v = V(mm.group(3), row)
+            return cmp(mm.group(2), ps[i], v) if i < len(ps) and isinstance(v, str) else None
+        mm = re.match(r"parametersMatch\(\s*%s\.parameter(?:s|Types)\s*,\s*listOf\((.*)\)\s*,?\s*\)$" % ma, a)
+        if mm:
+            want = [x.strip() for x in _split_op(mm.group(1), ",") if x.strip()]
+            if any(x.startswith("*") for x in want): return None
+            ps = split_params(row[4])
+            if len(ps) != len(want): return False
+            vs = [E(x) for x in want]
+            rs = [tmatch(p, v) if isinstance(v, str) and v else None for p, v in zip(ps, vs)]
+            return False if False in rs else (None if None in rs else True)
+        mm = re.match(r"%s\.parameter(?:s|Types)\.size\s*(>=|<=|==|!=|>|<)\s*(\d+)$" % ma, a)
         if mm:
             n, k = len(split_params(row[4])), int(mm.group(2))
             return {">=": n >= k, "<=": n <= k, "==": n == k, "!=": n != k, ">": n > k, "<": n < k}[mm.group(1)]
@@ -834,14 +873,15 @@ class Resolver:
     A fingerprint match is computed once and cached; chains like
     `PositionInParentFingerprint.originalMethod.parameterTypes[0]` read from the match record."""
     def __init__(self, ix, files, consts):
-        self.ix = ix; self.consts = consts
+        self.ix = ix; self.consts = self.global_consts = consts
         self.getters, self.assigns = kprops(files)
-        self.fps = {}
+        self.fps = {}; self.by_file = {}; self.here = None
         for p in sorted(set(files)):
             for fp in kfps(p, consts):
                 self.fps.setdefault(fp["name"], {**fp, "_file": p})
-        self._cache = {}      # fp name -> match record (from validate)
+                self.by_file[(os.path.abspath(p), fp["name"])] = {**fp, "_file": p}
         self._in_progress = set()
+        self._cache = {}      # (file, fp name) -> match record (from validate)
 
     # -- getter resolving ------------------------------------------------------
     def property(self, name, _depth=0):
@@ -926,12 +966,35 @@ class Resolver:
         return ins[idxs[filter_idx]] if ins else None
 
     # -- match caching --------------------------------------------------------
+
+    def lookup(self, name):
+        """the fingerprint `name` as seen from the file being validated: own file, import, package"""
+        if self.here:
+            fp = self.by_file.get((self.here, name))
+            if fp: return fp
+            same = [(f, fp) for (f, n), fp in self.by_file.items() if n == name]
+            imp = re.search(r"^import\s+([\w.]+)\%s\s*$" % name, open(self.here, encoding="utf-8", errors="replace").read(), re.M)
+            for want in ([imp.group(1).replace(".", os.sep)] if imp else []) + [os.path.dirname(self.here)]:
+                for f, fp in same:
+                    if os.path.dirname(f).endswith(want): return fp
+        return self.fps.get(name)
+
     def match(self, name):
-        if name in self._cache: return self._cache[name]
-        if name in self._in_progress: return None
-        fp = self.fps.get(name)
-        if not fp: return None
-        self._in_progress.add(name)
+        fp = self.lookup(name)
+        return self.match_fp(fp) if fp else None
+
+    def match_fp(self, fp):
+        here = os.path.abspath(fp["file"]); key = (here, fp["name"])
+        if key in self._cache: return self._cache[key]
+        if key in self._in_progress: return None
+        self._in_progress.add(key); saved = self.here; self.here = here
+        try:
+            rec = validate(self.ix, fp, self)
+        finally:
+            self._in_progress.discard(key); self.here = saved
+        self._cache[key] = rec
+        return rec
+
         try:
             rec = validate(self.ix, fp, self)
         finally:
@@ -947,7 +1010,16 @@ class Resolver:
         cs = [m[1] for m in rec.get("matches", [])] or ([rec["method"][0]] if rec.get("method") else [])
         return sorted(set(cs)) or None
 
+
 def validate(ix, fp, res=None):
+    """resolve constants as seen from the fingerprint's own file"""
+    if not res or not fp.get("file"): return _validate(ix, fp, res)
+    saved = res.consts
+    res.consts = scope_consts(fp["file"], res.global_consts)
+    try: return _validate(ix, fp, res)
+    finally: res.consts = saved
+
+def _validate(ix, fp, res=None):
     nm = fp["named"]; pos = fp["pos"]; notes = []
     consts = res.consts if res else {}
     ev = (lambda e: res.eval_expr(e)) if res else (lambda e: kstr(e, consts))
@@ -1074,7 +1146,7 @@ def cmd_fp(ix, a):
     for p in sorted(files):
         for fp in kfps(p, consts):
             if a.k and not re.search(a.k, fp["name"]): continue
-            rec = res.match(fp["name"])
+            rec = res.match_fp(fp)
             if rec is None: st, msg, notes = "SKIP", "no match record", []
             else: st, msg, notes = rec["status"], rec["message"], rec.get("notes", [])
             if notes and st == "OK": st = "PARTIAL"
