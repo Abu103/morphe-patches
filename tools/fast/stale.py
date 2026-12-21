@@ -3,6 +3,7 @@
   stale.py ISSUE_NUMBER [--repo MorpheApp/morphe-patches] [--words "extra search words"] [--out stale.json]
 Checks: issue state/stateReason, maintainer comments, same-title-words issues+PRs (open AND closed), author history,
 PRs/commits referencing the issue, our fork branches for the number. Prints a verdict and writes JSON (feeds pr-package.py).
++  stale.py ISSUE_NUMBER --merged   (rerun before device proof: git-only check of upstream dev) Prints a verdict and writes JSON (feeds pr-package.py).
 Exit: 0 GO | 10 STOP (park now) | 11 REVIEW (a human must read the listed items) | 2 error.
 Auth: $GH_TOKEN/$GITHUB_TOKEN or `gh auth token` if present; works unauthenticated for a few calls (60/h, search 10/min)."""
 import sys, os, re, json, subprocess, urllib.request, urllib.parse, argparse
@@ -27,6 +28,21 @@ def api(path, params=None):
     except urllib.error.HTTPError as e:
         sys.exit("stale: GitHub API %s for %s (set GH_TOKEN if rate limited)" % (e.code, path))
 
+def git(*args):
+    r = subprocess.run(["git"] + list(args), capture_output=True, text=True, timeout=120)
+    if r.returncode: raise RuntimeError("git %s: %s" % (args[0], r.stderr.strip()[:160]))
+    return r.stdout
+
+def upstream_url():
+    """origin with the fork owner swapped for MorpheApp, so patches and manager both work"""
+    return re.sub(r"([:/])Abu103/", r"MorpheApp/", git("remote", "get-url", "origin").strip())
+
+def merged_upstream(issue, upstream=None, base="dev"):
+    """upstream commits mentioning #issue that HEAD does not have. Plain git, no API quota."""
+    git("fetch", "-q", upstream or upstream_url(), base)
+    out = git("log", "--format=%h %cs %s", "-E", "--grep", "#%d([^0-9]|$)" % issue, "HEAD..FETCH_HEAD")
+    return out.splitlines()
+
 def words(title, extra):
     ws = [w for w in re.findall(r"[a-z0-9]+", title.lower()) if w not in STOP_WORDS and len(w) > 2]
     seen = []; [seen.append(w) for w in ws if w not in seen]
@@ -40,7 +56,16 @@ def line(i):
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("issue", type=int); ap.add_argument("--repo", default="MorpheApp/morphe-patches")
-    ap.add_argument("--words"); ap.add_argument("--out", default="stale.json"); a = ap.parse_args()
+    ap.add_argument("--words"); ap.add_argument("--out", default="stale.json")
+    ap.add_argument("--merged", action="store_true", help="only check upstream dev for commits naming the issue")
+    ap.add_argument("--upstream"); a = ap.parse_args()
+
+    if a.merged:
+        try: hits = merged_upstream(a.issue, a.upstream)
+        except RuntimeError as e: print("stale: %s" % e); sys.exit(2)
+        print("STOP  upstream already mentions #%d" % a.issue if hits else "GO  no new upstream commit mentions #%d" % a.issue)
+        for h in hits[:8]: print("  STOP   " + h)
+        sys.exit(10 if hits else 0)
     R = a.repo; N = a.issue
     iss = api("/repos/%s/issues/%d" % (R, N))
     stops, review, info = [], [], {}

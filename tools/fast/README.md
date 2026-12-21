@@ -10,6 +10,7 @@ Fork-only: mp-ci.sh refuses any repo that is not `Abu103/*`; nothing here posts 
 | 2 locate | 10 | `mre.py str "text"` / `cls` / `meth` / `refs` / `dis` | bounded lines, never a jadx tree |
 | 3 patch + fingerprint | 15 | edit, then `mre.py fp patches/src/main/kotlin/<patch dir> -k Name` | OK / AMBIG / NONE with the failing filter |
 | 4 CI | 8 wall, 0 attended | commit, `git push origin BR`, `bash tools/fast/mp-ci.sh` | CI_OK + artifact, or CI_RED + 25 error lines |
+| 4b recheck | 0 | `python tools/fast/stale.py N --merged` before any device work | GO, or STOP with the upstream commit |
 | 5 device (visible fixes only) | 10, parallel with 4 | `apk.py debuggable in.apk out.apk && apk.py sign out.apk clone.apk`, then `proof.py ...` | proof/*.png, proof.json |
 | 6 package | 2 | `python tools/fast/pr-package.py --issue N [--visible]` | pkg/PR.md, COMMENT.md, ready.json |
 

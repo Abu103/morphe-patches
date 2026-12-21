@@ -6,6 +6,7 @@ stale.json (stale.py), ci.json (mp-ci.sh), proof.json (proof.py). Writes OUT/PR.
 READY only when: stale verdict is GO (or REVIEW with --ack-review), CI is green for exactly HEAD, no AI-disclosure text,
 and, for --visible fixes, on-device proof passed. Otherwise prints the single first blocker and exits 1."""
 import sys, os, re, json, subprocess, argparse
+from stale import merged_upstream
 
 AI = re.compile(r"\b(claude|chatgpt|gpt-?\d|openai|anthropic|copilot|gemini|llm|ai[- ](?:generated|assisted)|generated (?:by|with)|as an ai|co-authored-by)\b", re.I)
 def sh(*c): return subprocess.run(c, capture_output=True, text=True).stdout.strip()
@@ -17,12 +18,20 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--issue", type=int, required=True); ap.add_argument("--visible", action="store_true")
     ap.add_argument("--ack-review", action="store_true"); ap.add_argument("--before"); ap.add_argument("--after")
     ap.add_argument("--stale", default="stale.json"); ap.add_argument("--ci", default="ci-out/ci.json"); ap.add_argument("--proof", default="proof/proof.json")
+    ap.add_argument("--upstream", help="upstream git URL (default: origin with Abu103 -> MorpheApp)")
+    ap.add_argument("--ack-upstream", action="store_true", help="the upstream commit naming the issue is not a fix for it")
     ap.add_argument("--out", default="pkg"); a = ap.parse_args()
     sha = sh("git", "rev-parse", "HEAD"); branch = sh("git", "rev-parse", "--abbrev-ref", "HEAD"); subj = sh("git", "log", "-1", "--format=%s"); body = sh("git", "log", "-1", "--format=%b")
     stale, ci, proof = load(a.stale), load(a.ci), load(a.proof); blockers = []
     if not stale: blockers.append("stale.json missing: run stale.py %d first" % a.issue)
     elif stale["verdict"] == "STOP": blockers.append("stale-check says STOP: " + "; ".join(stale["stops"])[:200])
     elif stale["verdict"] == "REVIEW" and not a.ack_review: blockers.append("stale-check REVIEW items need a human look, then rerun with --ack-review: " + "; ".join(stale["review"])[:200])
+
+    if not a.ack_upstream:
+        try:
+            hits = merged_upstream(a.issue, a.upstream)
+            if hits: blockers.append("upstream dev already mentions #%d: %s" % (a.issue, hits[0]))
+        except RuntimeError as e: blockers.append("upstream check failed: %s" % e)
     if not ci: blockers.append("ci.json missing: run mp-ci.sh")
     elif ci.get("sha") != sha: blockers.append("CI ran %s but HEAD is %s: rerun mp-ci.sh" % ((ci.get("sha") or "?")[:9], sha[:9]))
     elif ci.get("conclusion") != "success": blockers.append("CI is %s: %s" % (ci.get("conclusion"), ci.get("url")))

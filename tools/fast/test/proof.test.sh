@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Offline test for proof.py with a fake adb. Run: bash tools/fast/test/proof.test.sh
 set -uo pipefail
-here=$(cd "$(dirname "$0")" && pwd); T=$(cygpath -m "$(mktemp -d)"); pass=0; fail=0; export FAKE_DIR=$T PATH="$(cygpath "$T/bin"):$PATH"; mkdir -p "$T/bin" "$T/shim"
+here=$(cd "$(dirname "$0")" && pwd); command -v cygpath >/dev/null || cygpath() { echo "${@: -1}"; }; T=$(cygpath -m "$(mktemp -d)"); pass=0; fail=0; export FAKE_DIR=$T PATH="$(cygpath "$T/bin"):$PATH"; mkdir -p "$T/bin" "$T/shim"
 # Fake adb as a copied python binary + sitecustomize shim: subprocess(["adb", ...]) needs a real
 # executable (a shebang script or .bat is not enough on Windows); the shim runs fake-adb only when
 # argv[0] starts with "adb", so the real proof.py process is unaffected. Works on Linux too.
-PY=$(py -3 -c "import sys;print(sys.executable)" 2>/dev/null || python3 -c "import sys;print(sys.executable)"); cp "$PY" "$T/bin/adb.exe"; cp "$here/fake-adb" "$T/shim/fakebody.py"
+PY=$(py -3 -c "import sys;print(sys.executable)" 2>/dev/null || python3 -c "import sys;print(sys.executable)"); cp "$PY" "$T/bin/adb.exe"; command -v py >/dev/null || ln -sf "$PY" "$T/bin/adb"; cp "$here/fake-adb" "$T/shim/fakebody.py"
 printf 'import sys, os\nif os.path.basename(sys.executable).lower().startswith("adb"):\n    sys.argv.insert(0, sys.executable)\n    try:\n        exec(open(os.path.join(os.path.dirname(__file__), "fakebody.py")).read())\n    except SystemExit as e:\n        sys.stdout.buffer.flush(); os._exit(e.code if isinstance(e.code, int) else 0)\n    sys.stdout.buffer.flush(); os._exit(0)\n' > "$T/shim/sitecustomize.py"
 export PYTHONPATH="$T/shim"
 printf 'launch\nsleep 0\ntap 10 10\nshot main\n' > "$T/steps.txt"
