@@ -747,15 +747,14 @@ public final class YouTubeGlassNavigationBar {
     }
 
     /**
-     * In the Shorts player, the app gives the system navigation buttons an opaque background, which until
-     * Android 15 is drawn over the bar covering them and cuts the bottom of the capsule off. The bar fills
-     * the room behind the buttons itself, so the background is cleared, as it is in the other pages.
-     * The app sets the color of the page again when another page is opened.
+     * Some pages, such as the Subscriptions feed and the Shorts player, give the system navigation
+     * buttons an opaque background, which until Android 15 is drawn over the bar covering them and
+     * cuts the bottom of the capsule off. The bar fills the room behind the buttons itself, so the
+     * background is cleared, as it is in the other pages. The app sets the color of the page again
+     * when another page is opened, so it is cleared before each frame.
      */
     @SuppressWarnings("deprecation")
     private static void clearSystemNavigationBarColor(View pivotBar) {
-        if (!ShortsPlayerState.isOpen()) return;
-
         Activity activity = Utils.getActivity();
         if (activity == null) return;
         Window window = activity.getWindow();
