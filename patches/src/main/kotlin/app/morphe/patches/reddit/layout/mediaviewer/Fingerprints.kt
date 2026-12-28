@@ -363,6 +363,45 @@ internal object RecommendedVideosRequestFingerprint : Fingerprint(
     filters = recommendedPostsRequestFilters("Lcom/reddit/type/VideoFeedEndpoint;")
 )
 
+/**
+ * toString of the media playback state. The last Long field it reads is the snapshot timestamp,
+ * taken when the playback state was last updated.
+ */
+internal object PlaybackStateToStringFingerprint : Fingerprint(
+    name = "toString",
+    returnType = "Ljava/lang/String;",
+    filters = listOf(
+        string("PlaybackState(playerState="),
+        string(", snapshotTimestamp="),
+        fieldAccess(
+            opcode = Opcode.IGET_OBJECT,
+            type = "Ljava/lang/Long;",
+            location = MatchAfterWithin(2)
+        ),
+        fieldAccess(
+            opcode = Opcode.IGET_OBJECT,
+            type = "Ljava/lang/Long;",
+            location = MatchAfterWithin(2)
+        )
+    )
+)
+
+/**
+ * Creates the view model of the video seekbar. The seekbar takes its initial position from the
+ * last playback state snapshot, which is stale if the overlay was hidden until now.
+ */
+internal object MediaSeekbarBlockViewModelFingerprint : Fingerprint(
+    definingClass = "Lcom/reddit/mediablocks/presentation/seekbar/MediaSeekbarBlockViewModel;",
+    name = "<init>",
+    returnType = "V",
+    filters = listOf(
+        fieldAccess(
+            opcode = Opcode.IGET,
+            type = "F"
+        )
+    )
+)
+
 internal object IsHideOverlayIncludedFingerprint : Fingerprint(
     definingClass = "Lapp/morphe/extension/reddit/patches/HideMediaViewerComponentsPatch;",
     name = "isHideOverlayIncluded"

@@ -16,6 +16,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsAnimation;
 import android.view.WindowInsetsController;
 
+import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 
 import java.lang.ref.WeakReference;
@@ -36,6 +37,11 @@ public final class HideMediaViewerComponentsPatch {
      * If the overlay of the media viewer is visible, and the status bar is shown with it.
      */
     private static boolean overlayVisible;
+
+    /**
+     * A playback snapshot older than this is not used to advance the seekbar.
+     */
+    private static final long MAX_SNAPSHOT_AGE_MS = 24 * 60 * 60 * 1000L;
 
     /**
      * If Reddit has hidden all system bars itself, such as for a video in landscape.
@@ -96,6 +102,31 @@ public final class HideMediaViewerComponentsPatch {
      */
     public static boolean hideOverlay() {
         return Settings.HIDE_MEDIA_VIEWER_OVERLAY.get();
+    }
+
+    /**
+     * Injection point. The seekbar is created with the position of the last playback snapshot
+     * when the overlay is first shown. Advance it while the video kept playing while hidden.
+     */
+    public static long adjustSeekbarPosition(long position, float playbackSpeed, boolean progressActivated,
+                                             @Nullable Long snapshotTimestamp) {
+        if (!Settings.HIDE_MEDIA_VIEWER_OVERLAY.get()) {
+            return position;
+        }
+        return computeSeekbarPosition(position, playbackSpeed, progressActivated,
+                snapshotTimestamp, System.currentTimeMillis());
+    }
+
+    static long computeSeekbarPosition(long position, float playbackSpeed, boolean progressActivated,
+                                       @Nullable Long snapshotTimestamp, long nowMs) {
+        if (!progressActivated || snapshotTimestamp == null || playbackSpeed <= 0) {
+            return position;
+        }
+        final long elapsedMs = nowMs - snapshotTimestamp;
+        if (elapsedMs <= 0 || elapsedMs > MAX_SNAPSHOT_AGE_MS) {
+            return position;
+        }
+        return position + Math.round(elapsedMs * (double) playbackSpeed);
     }
 
     private static boolean hideStatusBar() {
