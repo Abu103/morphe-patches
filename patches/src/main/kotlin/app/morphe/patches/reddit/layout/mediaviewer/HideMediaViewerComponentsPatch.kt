@@ -29,6 +29,7 @@ import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction21t
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import java.util.logging.Logger
 
@@ -178,6 +179,30 @@ val hideMediaViewerComponentsPatch = patch(
                     """
                         iget-object t0, v$stateRegister, $snapshotField
                         invoke-static { v$positionRegister, v${positionRegister + 1}, v$speedRegister, v$progressRegister, t0 }, $EXTENSION_CLASS->adjustSeekbarPosition(JFZLjava/lang/Long;)J
+                        move-result-wide v$positionRegister
+                    """
+                )
+            }
+
+            // The seekbar view model collects the playback state when it is created and updates the
+            // seekbar from the last snapshot again. Adjust that update as well.
+            MediaSeekbarBlockStateUpdateFingerprint.let {
+                val method = it.method
+                val callIndex = it.instructionMatches.last().index
+                val call = method.getInstruction<RegisterRangeInstruction>(callIndex)
+                val start = call.startRegister
+                val positionRegister = start + 1
+                val playingRegister = start + 3
+                val speedRegister = start + 6
+                val snapshotRegister = method.getInstruction<TwoRegisterInstruction>(
+                    it.instructionMatches[2].index
+                ).registerB
+
+                method.addInstructions(
+                    callIndex,
+                    """
+                        iget-object t0, v$snapshotRegister, $snapshotField
+                        invoke-static { v$positionRegister, v${positionRegister + 1}, v$speedRegister, v$playingRegister, t0 }, $EXTENSION_CLASS->adjustSeekbarPosition(JFZLjava/lang/Long;)J
                         move-result-wide v$positionRegister
                     """
                 )
