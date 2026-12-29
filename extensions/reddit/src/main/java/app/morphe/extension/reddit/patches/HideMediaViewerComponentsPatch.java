@@ -9,7 +9,6 @@ package app.morphe.extension.reddit.patches;
 
 import android.app.Activity;
 import android.graphics.Insets;
-import android.util.Log;
 import android.os.Build;
 import android.view.View;
 import android.view.Window;
@@ -102,9 +101,7 @@ public final class HideMediaViewerComponentsPatch {
      * @return True to start with the title, buttons and video controls hidden.
      */
     public static boolean hideOverlay() {
-        boolean hide = Settings.HIDE_MEDIA_VIEWER_OVERLAY.get();
-        Log.i("M7100", "hideOverlay=" + hide);
-        return hide;
+        return Settings.HIDE_MEDIA_VIEWER_OVERLAY.get();
     }
 
     /**
@@ -113,14 +110,11 @@ public final class HideMediaViewerComponentsPatch {
      */
     public static long adjustSeekbarPosition(long position, float playbackSpeed, boolean progressActivated,
                                              @Nullable Long snapshotTimestamp) {
-        long now = System.currentTimeMillis();
-        long result = Settings.HIDE_MEDIA_VIEWER_OVERLAY.get()
-                ? computeSeekbarPosition(position, playbackSpeed, progressActivated, snapshotTimestamp, now)
-                : position;
-        Log.i("M7100", "adjust pos=" + position + " result=" + result + " speed=" + playbackSpeed
-                + " active=" + progressActivated + " ts=" + snapshotTimestamp + " now=" + now
-                + " hide=" + Settings.HIDE_MEDIA_VIEWER_OVERLAY.get());
-        return result;
+        if (!Settings.HIDE_MEDIA_VIEWER_OVERLAY.get()) {
+            return position;
+        }
+        return computeSeekbarPosition(position, playbackSpeed, progressActivated,
+                snapshotTimestamp, System.currentTimeMillis());
     }
 
     static long computeSeekbarPosition(long position, float playbackSpeed, boolean progressActivated,
@@ -226,9 +220,6 @@ public final class HideMediaViewerComponentsPatch {
      */
     @RequiresApi(Build.VERSION_CODES.S)
     public static void onOverlayVisibilityChanged(boolean visible) {
-        if (overlayVisible != visible) {
-            Log.i("M7100", "overlay=" + visible + " hide=" + Settings.HIDE_MEDIA_VIEWER_OVERLAY.get());
-        }
         if (!hideStatusBar() || overlayVisible == visible) {
             return;
         }
