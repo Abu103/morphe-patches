@@ -363,6 +363,72 @@ internal object RecommendedVideosRequestFingerprint : Fingerprint(
     filters = recommendedPostsRequestFilters("Lcom/reddit/type/VideoFeedEndpoint;")
 )
 
+/**
+ * toString of the media playback state. The last Long field it reads is the snapshot timestamp,
+ * taken when the playback state was last updated.
+ */
+internal object PlaybackStateToStringFingerprint : Fingerprint(
+    name = "toString",
+    returnType = "Ljava/lang/String;",
+    filters = listOf(
+        string("PlaybackState(playerState="),
+        string(", snapshotTimestamp="),
+        fieldAccess(
+            opcode = Opcode.IGET_OBJECT,
+            type = "Ljava/lang/Long;",
+            location = MatchAfterWithin(2)
+        ),
+        fieldAccess(
+            opcode = Opcode.IGET_OBJECT,
+            type = "Ljava/lang/Long;",
+            location = MatchAfterWithin(2)
+        )
+    )
+)
+
+/**
+ * Creates the view model of the video seekbar. The seekbar takes its initial position from the
+ * last playback state snapshot, which is stale if the overlay was hidden until now.
+ */
+internal object MediaSeekbarBlockViewModelFingerprint : Fingerprint(
+    definingClass = "Lcom/reddit/mediablocks/presentation/seekbar/MediaSeekbarBlockViewModel;",
+    name = "<init>",
+    returnType = "V",
+    filters = listOf(
+        fieldAccess(
+            opcode = Opcode.IGET,
+            type = "F"
+        )
+    )
+)
+
+/**
+ * Updates the seekbar state from a playback snapshot. The snapshot is emitted again when the
+ * seekbar view model is created, and its position is stale if the overlay was hidden until now.
+ */
+internal object MediaSeekbarBlockStateUpdateFingerprint : Fingerprint(
+    definingClass = "Lcom/reddit/mediablocks/presentation/seekbar/MediaSeekbarBlockViewModel;",
+    returnType = "V",
+    filters = listOf(
+        methodCall(
+            definingClass = "Lkotlin/jvm/internal/Intrinsics;",
+            name = "areEqual"
+        ),
+        opcode(Opcode.MOVE_RESULT, location = MatchAfterImmediately()),
+        fieldAccess(
+            opcode = Opcode.IGET_OBJECT,
+            type = "Ljava/lang/Long;",
+            location = MatchAfterWithin(3)
+        ),
+        methodCall(
+            opcode = Opcode.INVOKE_DIRECT_RANGE,
+            parameters = listOf("J", "Z", "J", "F", "Z"),
+            returnType = "V",
+            location = MatchAfterWithin(15)
+        )
+    )
+)
+
 internal object IsHideOverlayIncludedFingerprint : Fingerprint(
     definingClass = "Lapp/morphe/extension/reddit/patches/HideMediaViewerComponentsPatch;",
     name = "isHideOverlayIncluded"

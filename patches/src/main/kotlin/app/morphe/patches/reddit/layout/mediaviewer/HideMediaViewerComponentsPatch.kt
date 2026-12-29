@@ -27,7 +27,10 @@ import app.morphe.util.setExtensionIsPatchIncluded
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction21t
+import com.android.tools.smali.dexlib2.iface.instruction.Instruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import java.util.logging.Logger
 
 private const val EXTENSION_CLASS =
@@ -141,6 +144,68 @@ val hideMediaViewerComponentsPatch = patch(
                         """
                     )
                 }
+            }
+
+            // The seekbar is created only after the overlay is first shown. Advance its initial
+            // position from the last playback snapshot, as the video kept playing while hidden.
+            val snapshotField = PlaybackStateToStringFingerprint.instructionMatches.last().fieldReference
+            MediaSeekbarBlockViewModelFingerprint.let {
+                val method = it.method
+                val speedIndex = it.instructionMatches.first().index
+                val speedInstruction = method.getInstruction<TwoRegisterInstruction>(speedIndex)
+                val speedRegister = speedInstruction.registerA
+                val stateRegister = speedInstruction.registerB
+
+                var wideResults = 0
+                var positionRegister = -1
+                var progressRegister = -1
+                for (index in speedIndex - 1 downTo 0) {
+                    val instruction = method.getInstruction<Instruction>(index)
+                    if (positionRegister < 0 && instruction.opcode == Opcode.MOVE_RESULT_WIDE) {
+                        if (++wideResults == 2) {
+                            positionRegister = (instruction as OneRegisterInstruction).registerA
+                        }
+                    } else if (progressRegister < 0 && instruction.opcode == Opcode.MOVE_RESULT) {
+                        progressRegister = (instruction as OneRegisterInstruction).registerA
+                    }
+                    if (positionRegister >= 0 && progressRegister >= 0) break
+                }
+                check(positionRegister >= 0 && progressRegister >= 0) {
+                    "Could not find the seekbar position of MediaSeekbarBlockViewModel"
+                }
+
+                method.addInstructions(
+                    speedIndex + 1,
+                    """
+                        iget-object t0, v$stateRegister, $snapshotField
+                        invoke-static { v$positionRegister, v${positionRegister + 1}, v$speedRegister, v$progressRegister, t0 }, $EXTENSION_CLASS->adjustSeekbarPosition(JFZLjava/lang/Long;)J
+                        move-result-wide v$positionRegister
+                    """
+                )
+            }
+
+            // The seekbar view model collects the playback state when it is created and updates the
+            // seekbar from the last snapshot again. Adjust that update as well.
+            MediaSeekbarBlockStateUpdateFingerprint.let {
+                val method = it.method
+                val callIndex = it.instructionMatches.last().index
+                val call = method.getInstruction<RegisterRangeInstruction>(callIndex)
+                val start = call.startRegister
+                val positionRegister = start + 1
+                val playingRegister = start + 3
+                val speedRegister = start + 6
+                val snapshotRegister = method.getInstruction<TwoRegisterInstruction>(
+                    it.instructionMatches[2].index
+                ).registerB
+
+                method.addInstructions(
+                    callIndex,
+                    """
+                        iget-object t0, v$snapshotRegister, $snapshotField
+                        invoke-static { v$positionRegister, v${positionRegister + 1}, v$speedRegister, v$playingRegister, t0 }, $EXTENSION_CLASS->adjustSeekbarPosition(JFZLjava/lang/Long;)J
+                        move-result-wide v$positionRegister
+                    """
+                )
             }
 
             IsHideOverlayIncludedFingerprint.method.returnEarly(true)
